@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Clock, Flame, Plus, Star } from 'lucide-react';
 import type { DishCardData } from '../types';
 import { formatRupees } from '../lib/api';
@@ -11,7 +11,19 @@ interface DishCardProps {
 }
 
 export function DishCard({ dish, onAdd, adding = false }: DishCardProps) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [imgStage, setImgStage] = useState<'primary' | 'svg' | 'motif'>('primary');
+
+  useEffect(() => {
+    setImgStage('primary');
+  }, [dish.id, dish.image_url]);
+
+  const svgFallback = `/assets/menu-images/dishes/${dish.id}.svg`;
+  const activeSrc =
+    imgStage === 'primary'
+      ? dish.image_url || svgFallback
+      : imgStage === 'svg'
+        ? svgFallback
+        : '';
 
   const dietText = dish.jain_friendly
     ? 'Jain'
@@ -38,12 +50,19 @@ export function DishCard({ dish, onAdd, adding = false }: DishCardProps) {
   return (
     <article className="group flex flex-col overflow-hidden rounded-xl border border-[#e4e4e4] bg-white transition-transform duration-150 hover:-translate-y-0.5 hover:shadow-sm">
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#f7f7f7]">
-        {!imgFailed && dish.image_url ? (
+        {activeSrc ? (
           <img
-            src={dish.image_url}
+            src={activeSrc}
             alt={dish.name}
+            loading="lazy"
             referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
+            onError={() => {
+              if (imgStage === 'primary' && activeSrc !== svgFallback) {
+                setImgStage('svg');
+              } else {
+                setImgStage('motif');
+              }
+            }}
             className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
           />
         ) : (
