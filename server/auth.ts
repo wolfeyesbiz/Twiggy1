@@ -333,3 +333,13 @@ export function updateUserProfile(
 
   return getUserById(userId)!;
 }
+
+export function sessionForEmail(emailRaw: string) {
+  const row = getDb()
+    .prepare('SELECT * FROM users WHERE email = ?')
+    .get(emailRaw.trim().toLowerCase()) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const session = createSessionForUser(String(row.id));
+  return { user: mapUserRow(row), token: session.token, expires_at: session.expires_at };
+}
+

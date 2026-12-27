@@ -1,4 +1,4 @@
-import { AlertTriangle, Clock, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
+import { AlertTriangle, Clock, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import type { CartView } from '../types';
 import { formatRupees } from '../lib/api';
 
@@ -10,6 +10,7 @@ interface CartPanelProps {
   onUpdateQty: (itemId: string, nextQty: number) => void;
   onClear: () => void;
   onPreview: () => void;
+  onClose?: () => void;
 }
 
 export function CartPanel({
@@ -20,6 +21,7 @@ export function CartPanel({
   onUpdateQty,
   onClear,
   onPreview,
+  onClose,
 }: CartPanelProps) {
   const isEmpty = !cart || cart.items.length === 0;
 
@@ -35,15 +37,27 @@ export function CartPanel({
             </span>
           )}
         </div>
-        {!isEmpty && (
-          <button
-            type="button"
-            onClick={onClear}
-            className="text-xs font-semibold text-[#606060] transition-colors hover:text-[#b71000] whitespace-nowrap shrink-0"
-          >
-            Clear
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {!isEmpty && (
+            <button
+              type="button"
+              onClick={onClear}
+              className="text-xs font-semibold text-[#606060] transition-colors hover:text-[#b71000] whitespace-nowrap shrink-0"
+            >
+              Clear
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              aria-label="Close cart"
+              onClick={onClose}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[#606060] transition-colors hover:bg-[#f7f7f7] hover:text-[#191919]"
+            >
+              <X className="h-4.5 w-4.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto px-5 py-4">

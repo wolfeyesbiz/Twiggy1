@@ -2,19 +2,27 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  CakeSlice,
   Check,
   CheckCircle2,
   Compass,
+  Fish,
+  Flame,
+  Leaf,
   Loader2,
   Menu,
   MessageSquare,
   Package,
   Plus,
+  Salad,
   Send,
   Settings,
   ShoppingBag,
+  Soup,
+  Store,
   Trash2,
   User,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import type {
@@ -42,6 +50,20 @@ import { OrderTrackerCard } from './components/OrderTrackerCard';
 import { BrowseView } from './components/BrowseView';
 import { AuthProfileModal } from './components/AuthProfileModal';
 import { McpSettingsView } from './components/McpSettingsView';
+import { GenieMascot, type GenieExpression } from './components/GenieMascot';
+import { LandingHome, type BrowseEntryOptions } from './components/LandingHome';
+
+const SIDEBAR_CUISINES: Array<{ name: string; icon: typeof UtensilsCrossed }> = [
+  { name: 'All', icon: UtensilsCrossed },
+  { name: 'South Indian', icon: Leaf },
+  { name: 'North Indian', icon: Flame },
+  { name: 'Biryani', icon: Soup },
+  { name: 'Chinese', icon: Soup },
+  { name: 'Desserts', icon: CakeSlice },
+  { name: 'Street Food', icon: Store },
+  { name: 'Healthy', icon: Salad },
+  { name: 'Seafood', icon: Fish },
+];
 
 const SUGGESTED_PROMPTS = [
   'Find spicy vegetarian food under ₹300',
@@ -55,8 +77,14 @@ type ActiveView = 'chat' | 'browse' | 'orders' | 'settings';
 
 export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [booting, setBooting] = useState(true);
-  const [view, setView] = useState<ActiveView>('chat');
+  const [enteredApp, setEnteredApp] = useState(false);
+  const [view, setView] = useState<ActiveView>('browse');
+  const [genieOpen, setGenieOpen] = useState(false);
+  const [genieHover, setGenieHover] = useState(false);
+  const [genieMood, setGenieMood] = useState<'happy' | null>(null);
+  const [selectedCuisine, setSelectedCuisine] = useState<string>('All');
+  const [browseSeed, setBrowseSeed] = useState<{ city?: string; query?: string }>({});
+  const [pendingEntry, setPendingEntry] = useState<BrowseEntryOptions | null>(null);
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
@@ -79,13 +107,36 @@ export default function App() {
   const [preferences, setPreferences] = useState<PreferenceItem[]>([]);
 
   const [modalMode, setModalMode] = useState<'profile' | 'auth' | null>(null);
+  const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
+  const [authSubtitle, setAuthSubtitle] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [cartOpen, setCartOpen] = useState(false);
   const [toast, setToast] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
   const [conflictPrompt, setConflictPrompt] = useState<{ dish: DishCardData; message: string } | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const moodTimerRef = useRef<number | null>(null);
+
+  const flashGenieHappy = useCallback(() => {
+    setGenieMood('happy');
+    if (moodTimerRef.current) window.clearTimeout(moodTimerRef.current);
+    moodTimerRef.current = window.setTimeout(() => setGenieMood(null), 2800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (moodTimerRef.current) window.clearTimeout(moodTimerRef.current);
+    };
+  }, []);
+
+  const genieExpression: GenieExpression = streaming
+    ? 'thinking'
+    : genieMood === 'happy'
+      ? 'happy'
+      : genieHover
+        ? 'excited'
+        : 'wave';
 
   const showToast = useCallback((kind: 'error' | 'success', text: string) => {
     setToast({ kind, text });
@@ -112,39 +163,59 @@ export default function App() {
     }
   }, []);
 
-  // Automatically start a clean isolated Twiggy session on first visit so chat, cart, and safety guardrails work immediately.
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const res = await api.issueEvalToken({
-          diet: 'veg',
-          allergens: [],
-          city: 'Bengaluru',
-          budget: 500,
-        });
-        if (!active) return;
-        setAuthToken(res.token);
-        setUser(res.user);
-        await hydrateUserData();
-      } catch (err) {
-        if (!active) return;
-        setCartError(err instanceof Error ? err.message : 'Failed to initialize session.');
-      } finally {
-        if (active) setBooting(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [hydrateUserData]);
+  const formatAuthSubtitle = useCallback((opts?: BrowseEntryOptions): string | null => {
+    if (!opts) return null;
+    if (opts.openGenie) return 'Sign in to chat with Zuzu, your food-delivery Genie.';
+    if (opts.openProfile) return 'Sign in to save your dietary and allergen preferences.';
+    if (opts.query) return `Sign in to search for "${opts.query}".`;
+    if (opts.cuisine && opts.city && opts.city !== 'All') {
+      return `Sign in to explore ${opts.cuisine} in ${opts.city}.`;
+    }
+    if (opts.cuisine) return `Sign in to explore ${opts.cuisine} menus.`;
+    if (opts.city && opts.city !== 'All') return `Sign in to browse kitchens in ${opts.city}.`;
+    return 'Sign in or create an account to browse menus and order.';
+  }, []);
+
+  const openAuthModal = useCallback(
+    (tab: 'login' | 'register', opts?: BrowseEntryOptions) => {
+      setAuthTab(tab);
+      setPendingEntry(opts ?? null);
+      setAuthSubtitle(formatAuthSubtitle(opts));
+      setModalMode('auth');
+    },
+    [formatAuthSubtitle],
+  );
+
+  const handleSignOut = useCallback(async () => {
+    await api.logout().catch(() => {});
+    setAuthToken(null);
+    setUser(null);
+    setCart(null);
+    setOrders([]);
+    setConversations([]);
+    setPreferences([]);
+    setActiveConvId(null);
+    setMessages([]);
+    setActivePreview(null);
+    setCartError(null);
+    setGenieOpen(false);
+    setMobileNavOpen(false);
+    setCartOpen(false);
+    setSelectedCuisine('All');
+    setBrowseSeed({});
+    setPendingEntry(null);
+    setAuthSubtitle(null);
+    setEnteredApp(false);
+    window.scrollTo({ top: 0 });
+    showToast('success', 'Signed out.');
+  }, [showToast]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, streaming]);
 
   async function selectConversation(id: string) {
-    setView('chat');
+    setGenieOpen(true);
     setMobileNavOpen(false);
     setActiveConvId(id);
     try {
@@ -156,7 +227,7 @@ export default function App() {
   }
 
   function startNewChat() {
-    setView('chat');
+    setGenieOpen(true);
     setActiveConvId(null);
     setMessages([]);
     setActivePreview(null);
@@ -177,7 +248,7 @@ export default function App() {
   async function handleSend(rawPrompt?: string) {
     const text = (rawPrompt ?? input).trim();
     if (!text || streaming || !user) return;
-    setView('chat');
+    setGenieOpen(true);
     setInput('');
 
     const userMsg: ChatMessage = {
@@ -246,6 +317,7 @@ export default function App() {
       },
       onDone: async (payload) => {
         setCart(payload.cart);
+        flashGenieHappy();
         if (!payload.text) {
           setMessages((prev) =>
             prev.map((m) => (m.id === asstId ? { ...m, content: 'Done.' } : m)),
@@ -288,6 +360,7 @@ export default function App() {
       setCart(res.data);
       setActivePreview(null);
       setConflictPrompt(null);
+      flashGenieHappy();
       showToast('success', `Added ${dish.name} to cart.`);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'CART_RESTAURANT_CONFLICT') {
@@ -333,7 +406,7 @@ export default function App() {
       const res = await api.previewOrder();
       setActivePreview(res.data);
       setHighValueAck(false);
-      setMobileCartOpen(false);
+      setCartOpen(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to preview order.';
       setCartError(msg);
@@ -360,6 +433,7 @@ export default function App() {
       const prefsRes = await api.preferences();
       setPreferences(prefsRes.data.preferences);
       setView('orders');
+      flashGenieHappy();
       showToast('success', `Order ${order.order_number} placed!`);
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Unable to place order.');
@@ -382,7 +456,6 @@ export default function App() {
   }
 
   const navItems: Array<{ id: ActiveView; label: string; icon: typeof MessageSquare }> = [
-    { id: 'chat', label: 'Genie Chat', icon: MessageSquare },
     { id: 'browse', label: 'Browse', icon: Compass },
     { id: 'orders', label: 'Orders', icon: Package },
     { id: 'settings', label: 'MCP & Privacy', icon: Settings },
@@ -395,7 +468,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => {
-            setView('chat');
+            setView('browse');
             setMobileNavOpen(false);
           }}
           className="flex items-center gap-2 whitespace-nowrap shrink-0"
@@ -440,6 +513,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setView(item.id);
+                setGenieOpen(false);
                 setMobileNavOpen(false);
               }}
               className={`flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-sm font-semibold transition-colors whitespace-nowrap ${
@@ -460,38 +534,72 @@ export default function App() {
         })}
       </nav>
 
-      {/* Conversation History */}
-      <div className="mt-6 flex-1 overflow-y-auto px-3">
-        <p className="px-3 text-[11px] font-semibold text-[#767676]">Recent chats</p>
-        {conversations.length === 0 ? (
-          <p className="mt-2 px-3 text-xs text-[#767676]">No saved chats yet.</p>
-        ) : (
-          <ul className="mt-1.5 space-y-0.5">
-            {conversations.map((conv) => (
-              <li key={conv.id} className="group flex items-center">
+      {/* Conversation History & Cuisines */}
+      <div className="mt-5 flex-1 overflow-y-auto px-3">
+        <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-[#767676]">
+          Cuisines
+        </p>
+        <ul className="mt-1.5 space-y-0.5">
+          {SIDEBAR_CUISINES.map(({ name, icon: Icon }) => {
+            const active = view === 'browse' && selectedCuisine === name;
+            return (
+              <li key={name}>
                 <button
                   type="button"
-                  onClick={() => selectConversation(conv.id)}
-                  className={`flex-1 truncate rounded-lg px-3 py-1.5 text-left text-xs font-medium transition-colors ${
-                    activeConvId === conv.id && view === 'chat'
-                      ? 'bg-white text-[#191919]'
+                  onClick={() => {
+                    setSelectedCuisine(name);
+                    setView('browse');
+                    setGenieOpen(false);
+                    setMobileNavOpen(false);
+                  }}
+                  className={`flex h-8.5 w-full items-center gap-2.5 rounded-lg px-3 text-[13px] font-semibold transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#fff0ed] text-[#eb1700]'
                       : 'text-[#606060] hover:bg-[#efefef] hover:text-[#191919]'
                   }`}
                 >
-                  {conv.title}
-                </button>
-                <button
-                  type="button"
-                  aria-label="Delete chat"
-                  onClick={() => handleDeleteConversation(conv.id)}
-                  className="mr-1 hidden h-6 w-6 items-center justify-center rounded text-[#767676] hover:bg-[#efefef] hover:text-[#b71000] group-hover:flex"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{name}</span>
                 </button>
               </li>
-            ))}
-          </ul>
-        )}
+            );
+          })}
+        </ul>
+
+        <div className="mt-5 border-t border-[#e4e4e4] pt-4">
+          <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-[#767676]">
+            Recent chats
+          </p>
+          {conversations.length === 0 ? (
+            <p className="mt-2 px-3 text-xs text-[#767676]">No saved chats yet.</p>
+          ) : (
+            <ul className="mt-1.5 space-y-0.5">
+              {conversations.map((conv) => (
+                <li key={conv.id} className="group flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => selectConversation(conv.id)}
+                    className={`flex-1 truncate rounded-lg px-3 py-1.5 text-left text-xs font-medium transition-colors ${
+                      activeConvId === conv.id && view === 'chat'
+                        ? 'bg-white text-[#191919]'
+                        : 'text-[#606060] hover:bg-[#efefef] hover:text-[#191919]'
+                    }`}
+                  >
+                    {conv.title}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Delete chat"
+                    onClick={() => handleDeleteConversation(conv.id)}
+                    className="mr-1 hidden h-6 w-6 items-center justify-center rounded text-[#767676] hover:bg-[#efefef] hover:text-[#b71000] group-hover:flex"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
 
         {preferences.length > 0 && (
           <div className="mt-6 px-3">
@@ -531,7 +639,7 @@ export default function App() {
         ) : (
           <button
             type="button"
-            onClick={() => setModalMode('auth')}
+            onClick={() => openAuthModal('login')}
             className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-white text-xs font-semibold text-[#191919] shadow-xs"
           >
             <User className="h-3.5 w-3.5" />
@@ -540,25 +648,79 @@ export default function App() {
         )}
         <button
           type="button"
-          onClick={() => setModalMode('auth')}
+          onClick={() => void handleSignOut()}
           className="mt-1 w-full py-1 text-center text-[11px] font-semibold text-[#606060] hover:text-[#eb1700]"
         >
-          Switch account or diet preset
+          Sign out
         </button>
       </div>
     </div>
   );
 
-  if (booting) {
-    return (
-      <div className="flex h-full items-center justify-center bg-white">
-        <div className="flex flex-col items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#eb1700] text-xl font-extrabold text-white font-display">
-            T
-          </span>
-          <p className="text-sm font-semibold text-[#606060]">Loading Twiggy...</p>
+  const authModalAndToast = (
+    <>
+      {modalMode && (
+        <AuthProfileModal
+          mode={modalMode}
+          initialTab={modalMode === 'auth' ? authTab : undefined}
+          subtitle={modalMode === 'auth' ? authSubtitle : null}
+          user={user}
+          onClose={() => {
+            setModalMode(null);
+            setAuthSubtitle(null);
+          }}
+          onAuthenticated={async (nextUser) => {
+            const entry = pendingEntry;
+            setUser(nextUser);
+            setActiveConvId(null);
+            setMessages([]);
+            setActivePreview(null);
+            setSelectedCuisine(entry?.cuisine || 'All');
+            setBrowseSeed({
+              city: entry?.city,
+              query: entry?.query,
+            });
+            setPendingEntry(null);
+            setAuthSubtitle(null);
+            setView('browse');
+            setEnteredApp(true);
+            flashGenieHappy();
+            await hydrateUserData();
+            if (entry?.openGenie) setGenieOpen(true);
+            if (entry?.openProfile) setModalMode('profile');
+            showToast('success', `Welcome back! Active profile: ${nextUser.city} · ${nextUser.diet}`);
+          }}
+          onProfileUpdated={async (nextUser) => {
+            setUser(nextUser);
+            setBrowseSeed((prev) => ({ ...prev, city: undefined }));
+            const cartRes = await api.getCart();
+            setCart(cartRes.data);
+          }}
+        />
+      )}
+
+      {toast && (
+        <div
+          className={`fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2.5 text-xs font-semibold shadow-lg ${
+            toast.kind === 'error' ? 'bg-[#b71000] text-white' : 'bg-[#191919] text-white'
+          }`}
+        >
+          {toast.text}
         </div>
-      </div>
+      )}
+    </>
+  );
+
+  if (!enteredApp || !user) {
+    return (
+      <>
+        <LandingHome
+          onSignIn={(opts) => openAuthModal('login', opts)}
+          onSignUp={(opts) => openAuthModal('register', opts)}
+          onExploreIntent={(opts) => openAuthModal('login', opts)}
+        />
+        {authModalAndToast}
+      </>
     );
   }
 
@@ -613,13 +775,20 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => void handleSignOut()}
+              className="h-9 whitespace-nowrap rounded-full bg-[#191919] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#313131] shrink-0"
+            >
+              Sign out
+            </button>
+            <button
+              type="button"
               onClick={() => setModalMode('profile')}
               className="hidden h-9 items-center gap-1.5 rounded-full border border-[#e4e4e4] bg-[#f7f7f7] px-3.5 text-xs font-semibold text-[#191919] transition-colors hover:border-[#191919] sm:inline-flex whitespace-nowrap shrink-0"
             >
-              <span>{user?.city || 'Bengaluru'}</span>
+              <span>{user.city}</span>
               <span aria-hidden="true" className="text-[#767676]">·</span>
-              <span className="capitalize">{user?.diet || 'veg'}</span>
-              {user && user.allergens.length > 0 && (
+              <span className="capitalize">{user.diet}</span>
+              {user.allergens.length > 0 && (
                 <>
                   <span aria-hidden="true" className="text-[#767676]">·</span>
                   <span className="text-[#b71000]">No {user.allergens.length}</span>
@@ -630,22 +799,30 @@ export default function App() {
             <button
               type="button"
               aria-label="Open cart"
-              onClick={() => setMobileCartOpen(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#eb1700] px-3.5 text-xs font-bold text-white xl:hidden whitespace-nowrap shrink-0"
+              title="Your Cart"
+              onClick={() => setCartOpen(true)}
+              className="relative flex h-9 w-9 items-center justify-center rounded-full border border-[#e4e4e4] bg-white text-[#191919] transition-colors hover:border-[#eb1700] hover:bg-[#fff0ed] hover:text-[#eb1700] shrink-0"
             >
-              <ShoppingBag className="h-3.5 w-3.5" />
-              <span className="tabular-nums">{cart?.item_count ?? 0}</span>
+              <ShoppingBag className="h-4.5 w-4.5" />
+              {(cart?.item_count ?? 0) > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-[#eb1700] px-1 text-[10px] font-bold text-white tabular-nums shadow-sm">
+                  {cart!.item_count}
+                </span>
+              )}
             </button>
           </div>
         </header>
 
         {/* Active Center View */}
         <div className="min-h-0 flex-1 overflow-hidden">
-          {view === 'browse' ? (
+          {view === 'browse' || view === 'chat' ? (
             <BrowseView
-              defaultCity={user?.city || 'Bengaluru'}
-              defaultDiet={user?.diet || 'veg'}
-              defaultAllergens={user?.allergens || []}
+              defaultCity={browseSeed.city ?? (user.city || 'Bengaluru')}
+              defaultDiet={user.diet || 'veg'}
+              defaultAllergens={user.allergens || []}
+              selectedCuisine={selectedCuisine}
+              onCuisineChange={setSelectedCuisine}
+              initialQuery={browseSeed.query}
               onAddDish={(d) => handleAddDish(d)}
               addingDishId={addingDishId}
             />
@@ -670,7 +847,7 @@ export default function App() {
                     </p>
                     <button
                       type="button"
-                      onClick={() => setView('chat')}
+                      onClick={() => setGenieOpen(true)}
                       className="mt-5 inline-flex h-10 items-center gap-2 rounded-full bg-[#eb1700] px-5 text-sm font-bold text-white hover:bg-[#d91400]"
                     >
                       Ask Genie
@@ -691,179 +868,204 @@ export default function App() {
                 )}
               </div>
             </div>
-          ) : (
-            /* GENIE CONVERSATIONAL WORKSPACE */
-            <div className="flex h-full flex-col overflow-hidden">
-              <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
-                <div className="mx-auto max-w-3xl">
-                  {messages.length === 0 ? (
-                    <div className="py-10 sm:py-16">
-                      <h1 className="max-w-2xl text-[clamp(2rem,3.6vw,3rem)] font-extrabold leading-[1.08] tracking-tight text-[#191919]">
-                        Good food. Smart choices. One conversation.
-                      </h1>
-                      <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-[#606060]">
-                        Tell Genie what you&apos;re craving. I&apos;ll search 120 restaurants and 3,000 dishes, enforce your diet and allergen rules, and prepare your order for confirmation.
-                      </p>
-
-                      <div className="mt-8 grid gap-2.5 sm:grid-cols-2">
-                        {SUGGESTED_PROMPTS.map((prompt) => (
-                          <button
-                            key={prompt}
-                            type="button"
-                            onClick={() => handleSend(prompt)}
-                            className="group flex items-center justify-between gap-3 rounded-xl border border-[#e4e4e4] bg-[#f7f7f7] px-4 py-3.5 text-left text-sm font-semibold text-[#191919] transition-colors hover:border-[#191919] hover:bg-white"
-                          >
-                            <span>{prompt}</span>
-                            <ArrowRight className="h-4 w-4 shrink-0 text-[#767676] transition-transform group-hover:translate-x-0.5 group-hover:text-[#eb1700]" />
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-6 pb-4">
-                      {messages.map((msg) => (
-                        <div
-                          key={msg.id}
-                          className={msg.role === 'user' ? 'flex justify-end' : 'space-y-3'}
-                        >
-                          {msg.role === 'user' ? (
-                            <div className="max-w-[82%] rounded-2xl rounded-br-sm bg-[#191919] px-4 py-3 text-sm leading-relaxed text-white">
-                              {msg.content}
-                            </div>
-                          ) : (
-                            <div className="space-y-3">
-                              {/* Real tool execution trace */}
-                              {msg.traces && msg.traces.length > 0 && (
-                                <div className="space-y-1 rounded-xl border border-[#efefef] bg-[#f7f7f7] px-3.5 py-2.5">
-                                  {msg.traces.map((step) => (
-                                    <div key={step.id} className="flex items-center gap-2 text-xs text-[#606060]">
-                                      {step.status === 'running' ? (
-                                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#eb1700]" />
-                                      ) : step.status === 'error' ? (
-                                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#b71000]" />
-                                      ) : (
-                                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#1d8f1d]" />
-                                      )}
-                                      <span className="font-semibold text-[#191919]">{step.label}</span>
-                                      {step.summary && (
-                                        <>
-                                          <span aria-hidden="true">·</span>
-                                          <span className="truncate">{step.summary}</span>
-                                        </>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-
-                              {/* Streamed assistant prose */}
-                              <div className="text-[15px] leading-relaxed text-[#191919] whitespace-pre-wrap">
-                                {msg.content || (streaming ? 'Thinking...' : '')}
-                              </div>
-
-                              {msg.error && (
-                                <div className="flex items-start gap-2 rounded-lg border border-[#fec7bd] bg-[#fff0ed] p-3 text-xs text-[#b71000]">
-                                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                                  <span>{msg.error}</span>
-                                </div>
-                              )}
-
-                              {/* Dish recommendations */}
-                              {msg.dishes && msg.dishes.length > 0 && (
-                                <div className="grid gap-3.5 pt-1 sm:grid-cols-2 lg:grid-cols-3">
-                                  {msg.dishes.map((dish) => (
-                                    <DishCard
-                                      key={dish.id}
-                                      dish={dish}
-                                      onAdd={(d) => handleAddDish(d)}
-                                      adding={addingDishId === dish.id}
-                                    />
-                                  ))}
-                                </div>
-                              )}
-
-                              {/* Inline Order Tracker if returned in message */}
-                              {msg.order && (
-                                <OrderTrackerCard
-                                  initialOrder={msg.order}
-                                  onCancel={handleCancelOrder}
-                                  cancelling={cancellingOrderId === msg.order.id}
-                                />
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                      <div ref={messagesEndRef} />
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Sticky Composer */}
-              <div className="shrink-0 border-t border-[#e4e4e4] bg-white px-4 py-3.5 sm:px-8">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleSend();
-                  }}
-                  className="mx-auto flex max-w-3xl items-end gap-2.5 rounded-2xl border border-[#d4d4d4] bg-[#f7f7f7] p-2 transition-colors focus-within:border-[#191919] focus-within:bg-white"
-                >
-                  <textarea
-                    ref={inputRef}
-                    rows={1}
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        void handleSend();
-                      }
-                    }}
-                    placeholder="Ask Genie for spicy veg under ₹300, Jain lunch, or to adjust your cart..."
-                    className="max-h-28 flex-1 resize-none bg-transparent px-2.5 py-2 text-sm text-[#191919] outline-none placeholder:text-[#767676]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!input.trim() || streaming}
-                    aria-label="Send message"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#eb1700] text-white transition-colors hover:bg-[#d91400] disabled:bg-[#d4d4d4] disabled:text-[#606060]"
-                  >
-                    {streaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                  </button>
-                </form>
-                <p className="mx-auto mt-1.5 max-w-3xl text-center text-[11px] text-[#767676]">
-                  All dietary, allergen, budget, and confirmation rules are verified by the backend.
-                </p>
-              </div>
-            </div>
-          )}
+          ) : null}
         </div>
       </main>
 
-      {/* Desktop Right Cart Sidebar */}
-      <div className="hidden w-[330px] shrink-0 xl:block">
-        <CartPanel
-          cart={cart}
-          loading={cartLoading}
-          error={cartError}
-          previewing={previewing}
-          onUpdateQty={handleUpdateQty}
-          onClear={handleClearCart}
-          onPreview={handlePreviewOrder}
-        />
-      </div>
+      {/* Floating Genie Drawer */}
+      {genieOpen && (
+        <section
+          aria-label="Genie chat"
+          className="genie-panel fixed bottom-24 right-5 z-40 flex h-[min(580px,72vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[#e4e4e4] bg-white shadow-2xl"
+        >
+          <div className="flex shrink-0 items-center gap-2 bg-[#191919] px-3.5 py-2.5 text-white">
+            <GenieMascot size={36} expression={genieExpression} />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold leading-tight">Zuzu, your Genie</p>
+              <p className="text-[10px] text-white/70">
+                {streaming
+                  ? 'Searching kitchens & checking diet...'
+                  : genieMood === 'happy'
+                    ? 'Order picked fresh for you!'
+                    : 'Your food delivery genie'}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close chat"
+              onClick={() => setGenieOpen(false)}
+              className="flex h-7 w-7 items-center justify-center rounded-full text-white/80 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex-1 overflow-y-auto px-4 py-4">
+              {messages.length === 0 ? (
+                <div className="py-4">
+                  <h2 className="text-xl font-extrabold leading-tight tracking-tight text-[#191919]">
+                    Good food. Smart choices. One conversation.
+                  </h2>
+                  <p className="mt-2.5 text-xs leading-relaxed text-[#606060]">
+                    Tell Genie what you&apos;re craving. I&apos;ll search 120 restaurants and 3,000 dishes, enforce your diet and allergen rules, and prepare your order for confirmation.
+                  </p>
+                  <div className="mt-5 grid gap-2">
+                    {SUGGESTED_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => handleSend(prompt)}
+                        className="group flex items-center justify-between gap-3 rounded-xl border border-[#e4e4e4] bg-[#f7f7f7] px-3.5 py-2.5 text-left text-xs font-semibold text-[#191919] transition-colors hover:border-[#191919] hover:bg-white"
+                      >
+                        <span>{prompt}</span>
+                        <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#767676] transition-transform group-hover:translate-x-0.5 group-hover:text-[#eb1700]" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4 pb-2">
+                  {messages.map((msg) => (
+                    <div
+                      key={msg.id}
+                      className={msg.role === 'user' ? 'flex justify-end' : 'space-y-2.5'}
+                    >
+                      {msg.role === 'user' ? (
+                        <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-[#191919] px-3.5 py-2.5 text-xs leading-relaxed text-white">
+                          {msg.content}
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {msg.traces && msg.traces.length > 0 && (
+                            <div className="space-y-1 rounded-xl border border-[#efefef] bg-[#f7f7f7] px-3 py-2">
+                              {msg.traces.map((step) => (
+                                <div key={step.id} className="flex items-center gap-2 text-[11px] text-[#606060]">
+                                  {step.status === 'running' ? (
+                                    <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#eb1700]" />
+                                  ) : step.status === 'error' ? (
+                                    <AlertTriangle className="h-3 w-3 shrink-0 text-[#b71000]" />
+                                  ) : (
+                                    <CheckCircle2 className="h-3 w-3 shrink-0 text-[#1d8f1d]" />
+                                  )}
+                                  <span className="font-semibold text-[#191919]">{step.label}</span>
+                                  {step.summary && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="truncate">{step.summary}</span>
+                                    </>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
 
-      {/* Mobile Cart Drawer */}
-      {mobileCartOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end xl:hidden">
+                          <div className="text-xs leading-relaxed text-[#191919] whitespace-pre-wrap">
+                            {msg.content || (streaming ? 'Thinking...' : '')}
+                          </div>
+
+                          {msg.error && (
+                            <div className="flex items-start gap-2 rounded-lg border border-[#fec7bd] bg-[#fff0ed] p-2.5 text-xs text-[#b71000]">
+                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                              <span>{msg.error}</span>
+                            </div>
+                          )}
+
+                          {msg.dishes && msg.dishes.length > 0 && (
+                            <div className="grid grid-cols-1 gap-3 pt-1">
+                              {msg.dishes.map((dish) => (
+                                <DishCard
+                                  key={dish.id}
+                                  dish={dish}
+                                  onAdd={(d) => handleAddDish(d)}
+                                  adding={addingDishId === dish.id}
+                                />
+                              ))}
+                            </div>
+                          )}
+
+                          {msg.order && (
+                            <OrderTrackerCard
+                              initialOrder={msg.order}
+                              onCancel={handleCancelOrder}
+                              cancelling={cancellingOrderId === msg.order.id}
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  <div ref={messagesEndRef} />
+                </div>
+              )}
+            </div>
+
+            <div className="shrink-0 border-t border-[#e4e4e4] bg-white px-3.5 py-3">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSend();
+                }}
+                className="flex items-end gap-2 rounded-2xl border border-[#d4d4d4] bg-[#f7f7f7] p-1.5 transition-colors focus-within:border-[#191919] focus-within:bg-white"
+              >
+                <textarea
+                  ref={inputRef}
+                  rows={1}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                  placeholder="Ask Genie for a meal or type yes/confirm..."
+                  className="max-h-24 flex-1 resize-none bg-transparent px-2 py-1.5 text-xs text-[#191919] outline-none placeholder:text-[#767676]"
+                />
+                <button
+                  type="submit"
+                  disabled={!input.trim() || streaming}
+                  aria-label="Send message"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#eb1700] text-white transition-colors hover:bg-[#d91400] disabled:bg-[#d4d4d4] disabled:text-[#606060]"
+                >
+                  {streaming ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                </button>
+              </form>
+              <p className="mt-1.5 text-center text-[10px] text-[#767676]">
+                Diet, allergen, budget, and confirmation rules are verified by the backend.
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      <button
+        type="button"
+        aria-label="Chat with Genie"
+        title="Chat with Zuzu, your food delivery Genie"
+        onMouseEnter={() => setGenieHover(true)}
+        onMouseLeave={() => setGenieHover(false)}
+        onClick={() => {
+          setGenieOpen((o) => {
+            const next = !o;
+            if (next) flashGenieHappy();
+            return next;
+          });
+        }}
+        className="fixed bottom-5 right-5 z-40 rounded-full border border-[#e4e4e4] bg-white p-1.5 shadow-xl transition-transform hover:scale-105"
+      >
+        <GenieMascot size={56} expression={genieExpression} />
+      </button>
+
+      {/* Slide-over Cart Drawer (opens only when clicking the Cart symbol) */}
+      {cartOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end">
           <button
             type="button"
             aria-label="Close cart overlay"
             className="flex-1 bg-black/40"
-            onClick={() => setMobileCartOpen(false)}
+            onClick={() => setCartOpen(false)}
           />
-          <div className="w-[340px] max-w-[90vw] bg-white shadow-xl">
+          <div className="w-[360px] max-w-[92vw] bg-white shadow-2xl">
             <CartPanel
               cart={cart}
               loading={cartLoading}
@@ -872,6 +1074,7 @@ export default function App() {
               onUpdateQty={handleUpdateQty}
               onClear={handleClearCart}
               onPreview={handlePreviewOrder}
+              onClose={() => setCartOpen(false)}
             />
           </div>
         </div>
@@ -1015,38 +1218,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Auth / Profile Modal */}
-      {modalMode && (
-        <AuthProfileModal
-          mode={modalMode}
-          user={user}
-          onClose={() => setModalMode(null)}
-          onAuthenticated={async (nextUser) => {
-            setUser(nextUser);
-            setActiveConvId(null);
-            setMessages([]);
-            setActivePreview(null);
-            await hydrateUserData();
-            showToast('success', `Active profile: ${nextUser.city} · ${nextUser.diet}`);
-          }}
-          onProfileUpdated={async (nextUser) => {
-            setUser(nextUser);
-            const cartRes = await api.getCart();
-            setCart(cartRes.data);
-          }}
-        />
-      )}
-
-      {/* Toast Notification */}
-      {toast && (
-        <div
-          className={`fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full px-4 py-2.5 text-xs font-semibold shadow-lg ${
-            toast.kind === 'error' ? 'bg-[#b71000] text-white' : 'bg-[#191919] text-white'
-          }`}
-        >
-          {toast.text}
-        </div>
-      )}
+      {authModalAndToast}
     </div>
   );
 }

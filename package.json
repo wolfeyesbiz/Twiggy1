@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "eval": "tsx scripts/eval.ts",
+    "eval": "tsx scripts/eval-agent.ts",
+    "eval:commerce": "tsx scripts/eval.ts",
+    "mcp:setup": "tsx scripts/mcp-setup.ts",
     "test": "tsx --test tests/security-and-commerce.test.ts"
   },
   "dependencies": {

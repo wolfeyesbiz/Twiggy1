@@ -1,4 +1,3 @@
-import { GoogleGenAI } from '@google/genai';
 import { getDb, mapDishRow, mapRestaurantRow } from './db.ts';
 import { sanitizeUntrustedDescription } from './security.ts';
 
@@ -106,21 +105,10 @@ function cosineSimilarity(a: number[], b: number[]): number {
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
-const embeddingCache = new Map<string, number[]>();
-
-/**
- * Hybrid RAG retrieval:
- * 1) Always executes fast deterministic BM25 scoring across all 3,000 dishes.
- * 2) Optionally re-ranks top candidates with Gemini embeddings (`gemini-embedding-2`)
- *    when `GEMINI_API_KEY` is configured.
- *
- * CRITICAL SAFETY BOUNDARY: RAG only returns relevance boosts for discovery.
- * Dietary, allergen, price, ETA, and open-status rules are strictly enforced in SQL/commerce code.
- */
 export async function retrieveSemanticDishBoosts(
   query: string,
   topK = 80,
-): Promise<{ boosts: Map<string, number>; method: 'bm25+gemini_embeddings' | 'bm25' }> {
+): Promise<{ boosts: Map<string, number>; method: 'bm25' }> {
   const boosts = new Map<string, number>();
   const trimmed = query.trim();
   if (!trimmed) return { boosts, method: 'bm25' };
@@ -152,63 +140,6 @@ export async function retrieveSemanticDishBoosts(
   const maxScore = candidates[0].score || 1;
   for (const c of candidates) {
     boosts.set(c.doc.dishId, c.score / maxScore);
-  }
-
-  // Optional Gemini embedding semantic re-ranking on top 16 candidates
-  if (process.env.GEMINI_API_KEY && candidates.length > 0) {
-    try {
-      const ai = new GoogleGenAI({
-        apiKey: process.env.GEMINI_API_KEY,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-      const top = candidates.slice(0, 12);
-      const textsToEmbed: string[] = [];
-      const missingIndices: number[] = [];
-
-      let qVec = embeddingCache.get(`q:${trimmed}`);
-      if (!qVec) {
-        textsToEmbed.push(trimmed);
-        missingIndices.push(-1);
-      }
-      for (let i = 0; i < top.length; i++) {
-        if (!embeddingCache.has(top[i].doc.dishId)) {
-          textsToEmbed.push(top[i].doc.text.slice(0, 400));
-          missingIndices.push(i);
-        }
-      }
-
-      if (textsToEmbed.length > 0) {
-        const res = await ai.models.embedContent({
-          model: 'gemini-embedding-2',
-          contents: textsToEmbed,
-        });
-        const embs = res.embeddings ?? [];
-        for (let i = 0; i < missingIndices.length; i++) {
-          const vals = embs[i]?.values;
-          if (!vals) continue;
-          if (missingIndices[i] === -1) {
-            qVec = vals;
-            embeddingCache.set(`q:${trimmed}`, vals);
-          } else {
-            embeddingCache.set(top[missingIndices[i]].doc.dishId, vals);
-          }
-        }
-      }
-
-      if (qVec) {
-        for (const c of top) {
-          const dVec = embeddingCache.get(c.doc.dishId);
-          if (dVec) {
-            const sim = Math.max(0, cosineSimilarity(qVec, dVec));
-            const prev = boosts.get(c.doc.dishId) ?? 0;
-            boosts.set(c.doc.dishId, prev * 0.45 + sim * 0.55);
-          }
-        }
-        return { boosts, method: 'bm25+gemini_embeddings' };
-      }
-    } catch {
-      // Gracefully retain deterministic BM25 ranking if embedding API is unavailable
-    }
   }
 
   return { boosts, method: 'bm25' };

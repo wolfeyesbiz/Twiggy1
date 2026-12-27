@@ -16,6 +16,9 @@ interface BrowseViewProps {
   defaultCity: string;
   defaultDiet: Diet;
   defaultAllergens: string[];
+  selectedCuisine?: string;
+  onCuisineChange?: (cuisine: string) => void;
+  initialQuery?: string;
   onAddDish: (dish: DishCardData) => void;
   addingDishId: string | null;
 }
@@ -24,14 +27,22 @@ export function BrowseView({
   defaultCity,
   defaultDiet,
   defaultAllergens,
+  selectedCuisine,
+  onCuisineChange,
+  initialQuery,
   onAddDish,
   addingDishId,
 }: BrowseViewProps) {
   const [city, setCity] = useState<string>(defaultCity || 'Bengaluru');
-  const [cuisine, setCuisine] = useState<string>('All');
+  const [localCuisine, setLocalCuisine] = useState<string>(selectedCuisine || 'All');
+  const cuisine = selectedCuisine ?? localCuisine;
+  const setCuisine = (next: string) => {
+    setLocalCuisine(next);
+    onCuisineChange?.(next);
+  };
   const [diet, setDiet] = useState<string>(defaultDiet || 'nonveg');
   const [maxPrice, setMaxPrice] = useState<string>('');
-  const [query, setQuery] = useState<string>('');
+  const [query, setQuery] = useState<string>(initialQuery || '');
   const [excluded, setExcluded] = useState<string[]>(defaultAllergens);
   const [includeClosed, setIncludeClosed] = useState(false);
 
@@ -58,6 +69,18 @@ export function BrowseView({
   useEffect(() => {
     setExcluded(defaultAllergens);
   }, [defaultAllergens]);
+
+  useEffect(() => {
+    if (selectedCuisine !== undefined) {
+      setLocalCuisine(selectedCuisine || 'All');
+    }
+  }, [selectedCuisine]);
+
+  useEffect(() => {
+    if (initialQuery !== undefined) {
+      setQuery(initialQuery);
+    }
+  }, [initialQuery]);
 
   useEffect(() => {
     let active = true;

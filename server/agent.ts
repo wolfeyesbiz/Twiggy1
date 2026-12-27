@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { GoogleGenAI } from '@google/genai';
+import { classifyReply } from './approval.ts';
 import { getDb } from './db.ts';
 import {
   addToCart,
@@ -11,13 +11,14 @@ import {
   getOrder,
   getUserPreferences,
   listOrders,
+  placeOrder,
   previewOrder,
   removeCartItem,
   searchRestaurantsAndDishes,
   updateCartItem,
 } from './commerce.ts';
 import { retrieveSemanticDishBoosts } from './rag.ts';
-import { encryptSensitiveText, safeDecryptOrPlaceholder } from './security.ts';
+import { encryptSensitiveText, logEvent, safeDecryptOrPlaceholder } from './security.ts';
 import {
   AppError,
   ERROR_CODES,
@@ -325,6 +326,7 @@ export async function runGenieTurn(params: {
   callbacks: GenieStreamCallbacks;
 }): Promise<{
   text: string;
+  usage?: { input: number; output: number };
   traces: GenieTraceStep[];
   dishes: GenieDishCard[];
   preview: OrderPreviewResult | null;
@@ -350,21 +352,52 @@ export async function runGenieTurn(params: {
 
   appendConversationMessage(conversationId, 'user', userMessage);
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
+  // Typed approval is handled deterministically here, never by the model.
+  const reply = classifyReply(userMessage);
+  const pending = conv.pending_confirmation_id ? String(conv.pending_confirmation_id) : null;
+  if (pending && reply !== 'other') {
+    let text: string;
+    let order: OrderView | null = null;
+    try {
+      const big = getCart(user).total > 2000;
+      if (big && reply !== 'confirm') {
+        text = 'This order is above ₹2,000. Type "confirm" to place it.';
+      } else {
+        order = placeOrder(user, { confirmation_id: pending, high_value_confirmed: big });
+        text = `Order ${order.order_number} placed with ${order.restaurant_name} for ₹${order.total.toFixed(2)}.`;
+        callbacks.onOrder(order);
+      }
+    } catch (err) {
+      text = err instanceof Error ? err.message : 'Unable to place the order.';
+    }
+    const updatedCart = getCart(user);
+    if (order) {
+      db.prepare('UPDATE conversations SET pending_confirmation_id = NULL WHERE id = ?').run(conversationId);
+      callbacks.onCart(updatedCart);
+    }
+    callbacks.onDelta(text);
+    appendConversationMessage(conversationId, 'assistant', text, { order });
+    return {
+      text,
+      traces: [],
+      dishes: [],
+      preview: null,
+      order,
+      cart: updatedCart,
+      usage: { input: 0, output: 0 },
+    };
+  }
+  db.prepare('UPDATE conversations SET pending_confirmation_id = NULL WHERE id = ?').run(conversationId);
+
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (!groqKey) {
     throw new AppError(
       ERROR_CODES.AI_PROVIDER_ERROR,
-      'GEMINI_API_KEY is not configured on the server. Add it in Settings → Secrets to enable Genie.',
+      'GROQ_API_KEY is not configured on the server. Add it in Settings → Secrets to enable Genie.',
       503,
       false,
     );
   }
-
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-  const model = process.env.GEMINI_MODEL?.trim() || 'gemini-helium';
 
   const traces: GenieTraceStep[] = [];
   let recommendedDishes: GenieDishCard[] = [];
@@ -637,120 +670,262 @@ export async function runGenieTurn(params: {
     }
   };
 
-  // Multi-turn stateful chaining with fallback if previous_interaction_id expired
-  let prevId = conv.last_interaction_id ? String(conv.last_interaction_id) : undefined;
-  const sysInstruction = buildSystemInstruction(user, currentCart);
-
-  type InteractionResult = Awaited<ReturnType<typeof ai.interactions.create>>;
-  let interaction: InteractionResult;
-  try {
-    interaction = await ai.interactions.create({
-      model,
-      input: userMessage,
-      previous_interaction_id: prevId,
-      system_instruction: sysInstruction,
-      tools: GENIE_TOOLS,
-      generation_config: { thinking_level: 'low' },
-    });
-  } catch (firstErr) {
-    // If chained previous_interaction_id expired, retry cleanly with recent decrypted transcript
-    if (prevId) {
-      const history = getConversationMessages(user, conversationId).messages.slice(-8);
-      const transcript = history.map((m) => `${m.role === 'user' ? 'User' : 'Genie'}: ${m.content}`).join('\n');
-      interaction = await ai.interactions.create({
-        model,
-        input: `${transcript}\nUser: ${userMessage}`,
-        system_instruction: sysInstruction,
-        tools: GENIE_TOOLS,
-        generation_config: { thinking_level: 'low' },
-      });
-    } else {
-      throw new AppError(
-        ERROR_CODES.AI_PROVIDER_ERROR,
-        firstErr instanceof Error ? firstErr.message : 'Gemini API request failed.',
-        502,
-        true,
+  // Emit helper for smooth progressive deltas
+  const emitAndPersist = (finalText: string, usage: { input: number; output: number }, interactionId?: string) => {
+    const words = finalText.split(/(\s+)/);
+    let buf = '';
+    for (let i = 0; i < words.length; i++) {
+      buf += words[i];
+      if (i % 4 === 3 || i === words.length - 1) {
+        callbacks.onDelta(buf);
+        buf = '';
+      }
+    }
+    if (interactionId) {
+      db.prepare('UPDATE conversations SET last_interaction_id = ?, updated_at = ? WHERE id = ?').run(
+        interactionId,
+        new Date().toISOString(),
+        conversationId,
       );
     }
+    appendConversationMessage(conversationId, 'assistant', finalText, {
+      traces,
+      dishes: recommendedDishes,
+      preview: latestPreview,
+      order: latestOrder,
+    });
+    return {
+      text: finalText,
+      traces,
+      dishes: recommendedDishes,
+      preview: latestPreview,
+      order: latestOrder,
+      cart: currentCart,
+      usage,
+    };
+  };
+
+  // Discover available Groq chat models dynamically (cached 10 minutes) so any active Groq model works automatically.
+  const PREFERRED_GROQ_MODELS = [
+    'llama-3.3-70b-versatile',
+    'openai/gpt-oss-120b',
+    'openai/gpt-oss-20b',
+    'llama-3.1-8b-instant',
+    'qwen/qwen3-32b',
+    'meta-llama/llama-4-scout-17b-16e-instruct',
+    'meta-llama/llama-4-maverick-17b-128e-instruct',
+  ];
+  const rawGroqModel = process.env.GROQ_MODEL?.trim() || '';
+  const validGroqModel =
+    /^[a-z0-9][a-z0-9._/-]{2,79}$/i.test(rawGroqModel) &&
+    !rawGroqModel.startsWith('gsk_') &&
+    !rawGroqModel.startsWith('AQ.');
+  if (rawGroqModel && !validGroqModel) {
+    logEvent('warn', 'invalid_groq_model_env_fallback', { fallback: PREFERRED_GROQ_MODELS[0] });
   }
 
-  // Tool-calling loop (up to 6 rounds)
-  let rounds = 0;
-  while (rounds < 6) {
-    const rawSteps = (interaction.steps ?? []) as Array<Record<string, unknown>>;
-    const calls = rawSteps.filter((step) => step.type === 'function_call') as Array<{
-      type: 'function_call';
-      id: string;
-      name: string;
-      arguments?: unknown;
-    }>;
-    if (calls.length === 0) break;
+  let discoveredModels: string[] = [];
+  const cache = (globalThis as { __twgGroqModelsCache?: { at: number; models: string[] } })
+    .__twgGroqModelsCache;
+  if (cache && Date.now() - cache.at < 10 * 60 * 1000 && cache.models.length > 0) {
+    discoveredModels = cache.models;
+  } else {
+    try {
+      const mResp = await fetch('https://api.groq.com/openai/v1/models', {
+        headers: { Authorization: `Bearer ${groqKey}` },
+      });
+      if (mResp.ok) {
+        const mJson = (await mResp.json().catch(() => ({}))) as {
+          data?: Array<{ id?: string; active?: boolean }>;
+        };
+        const chatModels = (mJson.data ?? [])
+          .filter((m) => m.id && m.active !== false)
+          .map((m) => String(m.id))
+          .filter((id) => {
+            const lower = id.toLowerCase();
+            return (
+              !lower.includes('whisper') &&
+              !lower.includes('tts') &&
+              !lower.includes('orpheus') &&
+              !lower.includes('guard') &&
+              !lower.includes('safeguard') &&
+              !lower.includes('embed') &&
+              !lower.includes('playai') &&
+              !lower.includes('distil-whisper')
+            );
+          });
+        // Rank preferred tool-calling models first, then any other available chat model.
+        discoveredModels = [
+          ...PREFERRED_GROQ_MODELS.filter((p) => chatModels.includes(p)),
+          ...chatModels.filter((c) => !PREFERRED_GROQ_MODELS.includes(c)),
+        ];
+        if (discoveredModels.length > 0) {
+          (globalThis as { __twgGroqModelsCache?: { at: number; models: string[] } })
+            .__twgGroqModelsCache = { at: Date.now(), models: discoveredModels };
+        }
+      }
+    } catch {
+      // Fall back to static preference list if model listing fails transiently.
+    }
+  }
 
-    const results: Array<{
-      type: 'function_result';
-      call_id: string;
-      name: string;
-      result: string;
-    }> = [];
-    for (const call of calls) {
-      const callArgs =
-        call.arguments && typeof call.arguments === 'object'
-          ? (call.arguments as Record<string, unknown>)
-          : {};
-      const out = await executeTool(call.name, callArgs);
-      results.push({
-        type: 'function_result',
-        call_id: call.id,
-        name: call.name,
-        result: JSON.stringify(out),
+  const groqCandidates = Array.from(
+    new Set([
+      ...(validGroqModel ? [rawGroqModel] : []),
+      ...discoveredModels,
+      ...PREFERRED_GROQ_MODELS,
+    ]),
+  );
+
+  const groqTools = GENIE_TOOLS.map((t) => ({
+    type: 'function' as const,
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: t.parameters,
+    },
+  }));
+
+  type GroqMessage = {
+    role: 'system' | 'user' | 'assistant' | 'tool';
+    content?: string | null;
+    tool_call_id?: string;
+    tool_calls?: Array<{
+      id: string;
+      type: 'function';
+      function: { name: string; arguments: string };
+    }>;
+  };
+
+  type GroqResponse = {
+    error?: { message?: string };
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
+    choices?: Array<{
+      message?: {
+        content?: string | null;
+        tool_calls?: Array<{
+          id: string;
+          type: 'function';
+          function: { name: string; arguments: string };
+        }>;
+      };
+    }>;
+  };
+
+  const prior = getConversationMessages(user, conversationId).messages.slice(-10);
+  const priorTrimmed =
+    prior.length > 0 && prior[prior.length - 1].role === 'user' && prior[prior.length - 1].content === userMessage
+      ? prior.slice(0, -1)
+      : prior;
+
+  const groqMessages: GroqMessage[] = [
+    { role: 'system', content: buildSystemInstruction(user, currentCart) },
+    ...priorTrimmed.map((m) => ({
+      role: m.role as 'user' | 'assistant',
+      content: m.content,
+    })),
+    { role: 'user', content: userMessage },
+  ];
+
+  const usage = { input: 0, output: 0 };
+  let finalText = '';
+  let activeGroqModel = groqCandidates[0];
+
+  const callGroq = async (candidate: string, withTools: boolean): Promise<{ ok: boolean; status: number; json: GroqResponse }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25_000);
+    try {
+      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${groqKey}`,
+          'Content-Type': 'application/json',
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: candidate,
+          messages: groqMessages,
+          ...(withTools ? { tools: groqTools, tool_choice: 'auto' } : {}),
+          temperature: 0.3,
+        }),
+      });
+      const json = (await resp.json().catch(() => ({}))) as GroqResponse;
+      return { ok: resp.ok, status: resp.status, json };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 504,
+        json: { error: { message: err instanceof Error ? err.message : 'Groq request timed out.' } },
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  for (let round = 0; round <= 6; round++) {
+    groqMessages[0] = { role: 'system', content: buildSystemInstruction(user, currentCart) };
+    let payload: GroqResponse | undefined;
+    let lastErrMsg = 'No available Groq model responded.';
+
+    const modelsToTry = round === 0 ? groqCandidates : [activeGroqModel, ...groqCandidates.filter((m) => m !== activeGroqModel)];
+    for (const candidate of modelsToTry.slice(0, 6)) {
+      const res = await callGroq(candidate, true);
+      if (res.ok) {
+        payload = res.json;
+        activeGroqModel = candidate;
+        break;
+      }
+      lastErrMsg = res.json.error?.message || `Groq API error (${res.status}).`;
+      logEvent('warn', 'groq_model_attempt_failed', {
+        model: candidate,
+        status: res.status,
+        reason: lastErrMsg.slice(0, 120),
+      });
+      // Stop immediately only on invalid API key (401/403).
+      if (res.status === 401 || res.status === 403) {
+        throw new AppError(ERROR_CODES.AI_PROVIDER_ERROR, lastErrMsg, 401, false);
+      }
+    }
+
+    if (!payload) {
+      throw new AppError(ERROR_CODES.AI_PROVIDER_ERROR, lastErrMsg, 502, true);
+    }
+
+    usage.input += payload.usage?.prompt_tokens ?? 0;
+    usage.output += payload.usage?.completion_tokens ?? 0;
+
+    const msg = payload.choices?.[0]?.message;
+    const toolCalls = msg?.tool_calls ?? [];
+    if (toolCalls.length === 0) {
+      finalText = msg?.content?.trim() || 'I have updated your request. Let me know what you would like to do next.';
+      break;
+    }
+
+    groqMessages.push({
+      role: 'assistant',
+      content: msg?.content ?? null,
+      tool_calls: toolCalls,
+    });
+
+    for (const tc of toolCalls) {
+      let parsedArgs: Record<string, unknown> = {};
+      try {
+        const raw = JSON.parse(tc.function.arguments || '{}');
+        if (raw && typeof raw === 'object') parsedArgs = raw as Record<string, unknown>;
+      } catch {
+        parsedArgs = {};
+      }
+      const out = await executeTool(tc.function.name, parsedArgs);
+      groqMessages.push({
+        role: 'tool',
+        tool_call_id: tc.id,
+        content: JSON.stringify(out),
       });
     }
-
-    interaction = await ai.interactions.create({
-      model,
-      previous_interaction_id: interaction.id,
-      input: results,
-      system_instruction: buildSystemInstruction(user, currentCart),
-      tools: GENIE_TOOLS,
-      generation_config: { thinking_level: 'low' },
-    });
-    rounds++;
   }
 
-  const finalText = interaction.output_text?.trim() || 'I have updated your request. Let me know what you would like to do next.';
-
-  // Emit smooth chunked deltas for progressive rendering
-  const words = finalText.split(/(\s+)/);
-  let buf = '';
-  for (let i = 0; i < words.length; i++) {
-    buf += words[i];
-    if (i % 4 === 3 || i === words.length - 1) {
-      callbacks.onDelta(buf);
-      buf = '';
-    }
-  }
-
-  if (interaction.id) {
-    db.prepare('UPDATE conversations SET last_interaction_id = ?, updated_at = ? WHERE id = ?').run(
-      interaction.id,
-      new Date().toISOString(),
-      conversationId,
-    );
-  }
-
-  appendConversationMessage(conversationId, 'assistant', finalText, {
-    traces,
-    dishes: recommendedDishes,
-    preview: latestPreview,
-    order: latestOrder,
-  });
-
-  return {
-    text: finalText,
-    traces,
-    dishes: recommendedDishes,
-    preview: latestPreview,
-    order: latestOrder,
-    cart: currentCart,
-  };
+  return emitAndPersist(
+    finalText || 'I have updated your request. Let me know what you would like to do next.',
+    usage,
+  );
 }

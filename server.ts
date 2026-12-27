@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { type Request, type Response, type NextFunction } from 'express';
+import { supabaseEnabled, supabaseSignIn, supabaseSignUp } from './server/supabase.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
@@ -10,6 +11,7 @@ import {
   registerUser,
   requireAuth,
   revokeSessionToken,
+  sessionForEmail,
   updateUserProfile,
   type AuthenticatedRequest,
 } from './server/auth.ts';
@@ -80,7 +82,8 @@ async function bootstrap() {
       success: true,
       data: {
         status: 'ok',
-        gemini_configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+        groq_configured: Boolean(process.env.GROQ_API_KEY?.trim()),
+        ai_provider: process.env.GROQ_API_KEY?.trim() ? 'groq' : 'none',
         mcp_endpoint: '/mcp',
         ...meta,
       },
@@ -118,11 +121,46 @@ async function bootstrap() {
     }
   });
 
-  app.post('/api/auth/register', (req, res, next) => {
+  app.post('/api/auth/register', async (req, res, next) => {
     try {
       const parsed = RegisterSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
-        throw new AppError(ERROR_CODES.INVALID_INPUT, parsed.error.issues[0]?.message || 'Invalid registration data.', 400);
+        throw new AppError(
+          ERROR_CODES.INVALID_INPUT,
+          parsed.error.issues[0]?.message || 'Invalid registration data.',
+          400,
+        );
+      }
+      if (supabaseEnabled()) {
+        const { password, email, ...profile } = parsed.data;
+        try {
+          const sb = await supabaseSignUp(email, password, profile);
+          if (!sb.access_token) {
+            throw new AppError(
+              ERROR_CODES.UNAUTHORIZED,
+              'Account created! Check your email to confirm your account, then sign in.',
+              401,
+            );
+          }
+          const existingLocal = sessionForEmail(email);
+          const result = existingLocal ?? registerUser(parsed.data);
+          res.status(201).json({ success: true, data: result });
+          return;
+        } catch (sbErr) {
+          const isRateLimit =
+            sbErr instanceof AppError &&
+            (sbErr.statusCode === 429 ||
+              sbErr.code === ERROR_CODES.RATE_LIMITED ||
+              sbErr.message.toLowerCase().includes('rate limit'));
+          if (!isRateLimit) throw sbErr;
+          logEvent('warn', 'supabase_email_rate_limited_local_signup', {
+            email_domain: email.split('@')[1] || 'unknown',
+          });
+          // Supabase's built-in mailer is globally rate-limited; create the account locally with scrypt hashing.
+          const result = registerUser(parsed.data);
+          res.status(201).json({ success: true, data: result });
+          return;
+        }
       }
       const result = registerUser(parsed.data);
       res.status(201).json({ success: true, data: result });
@@ -131,13 +169,48 @@ async function bootstrap() {
     }
   });
 
-  app.post('/api/auth/login', (req, res, next) => {
+  app.post('/api/auth/login', async (req, res, next) => {
     try {
       const parsed = LoginSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
-        throw new AppError(ERROR_CODES.INVALID_INPUT, 'Email and password are required.', 400);
+        throw new AppError(
+          ERROR_CODES.INVALID_INPUT,
+          parsed.error.issues[0]?.message || 'Enter a valid email and password.',
+          400,
+        );
       }
-      const result = loginUser(parsed.data.email, parsed.data.password);
+      const { email, password } = parsed.data;
+      let result;
+      if (supabaseEnabled()) {
+        try {
+          const sb = await supabaseSignIn(email, password);
+          result = sessionForEmail(email);
+          if (!result) {
+            const profile = RegisterSchema.safeParse({
+              ...(sb.user?.user_metadata?.profile ?? {}),
+              email,
+              password,
+            });
+            if (!profile.success) {
+              throw new AppError(
+                ERROR_CODES.UNAUTHORIZED,
+                'No Twiggy profile found for this email. Please create an account.',
+                401,
+              );
+            }
+            result = registerUser(profile.data);
+          }
+        } catch (sbErr) {
+          // If the user registered locally with a verified scrypt password hash, allow sign-in safely.
+          try {
+            result = loginUser(email, password);
+          } catch {
+            throw sbErr;
+          }
+        }
+      } else {
+        result = loginUser(email, password);
+      }
       res.json({ success: true, data: result });
     } catch (err) {
       next(err);
