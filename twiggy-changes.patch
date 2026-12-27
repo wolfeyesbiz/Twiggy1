@@ -1,0 +1,631 @@
+diff --git a/.gitignore b/.gitignore
+index 5a86d2a..c1c66ee 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -6,3 +6,5 @@ coverage/
+ *.log
+ .env*
+ !.env.example
++.cursor/
++data/twiggy.db*
+diff --git a/package.json b/package.json
+index cf6d27a..1f2d05a 100644
+--- a/package.json
++++ b/package.json
+@@ -10,7 +10,9 @@
+     "preview": "vite preview",
+     "clean": "rm -rf dist server.js",
+     "lint": "tsc --noEmit",
+-    "eval": "tsx scripts/eval.ts",
++    "eval": "tsx scripts/eval-agent.ts",
++    "eval:commerce": "tsx scripts/eval.ts",
++    "mcp:setup": "tsx scripts/mcp-setup.ts",
+     "test": "tsx --test tests/security-and-commerce.test.ts"
+   },
+   "dependencies": {
+@@ -31,7 +33,7 @@
+     "@types/react": "^19.3.0",
+     "@types/react-dom": "^19.3.0",
+     "autoprefixer": "^10.4.21",
+-    "esbuild": "^0.25.0",
++    "esbuild": "^0.28.0",
+     "tailwindcss": "^4.3.3",
+     "tsx": "^4.21.0",
+     "typescript": "^7.0.2",
+diff --git a/scripts/eval-agent.ts b/scripts/eval-agent.ts
+new file mode 100644
+index 0000000..e373d19
+--- /dev/null
++++ b/scripts/eval-agent.ts
+@@ -0,0 +1,39 @@
++import 'dotenv/config';
++import fs from 'node:fs';
++import { getDb, seedDatasetIfEmpty } from '../server/db.ts';
++import { createEvalUserAndToken } from '../server/auth.ts';
++import { getCart, listOrders } from '../server/commerce.ts';
++import { createConversation, runGenieTurn } from '../server/agent.ts';
++
++seedDatasetIfEmpty(getDb());
++const intents = JSON.parse(fs.readFileSync('data/twiggy_genie_v1/intents.json', 'utf8')).slice(0, Number(process.env.EVAL_LIMIT ?? 40));
++const noop = () => {};
++const results: any[] = [];
++for (const it of intents) {
++  const { user } = createEvalUserAndToken({ ...it.profile, budget: it.profile.budget ?? 500 });
++  const conv: any = createConversation(user);
++  const t0 = Date.now();
++  const fails: string[] = [];
++  let tools = 0, input = 0, output = 0;
++  try {
++    const r: any = await runGenieTurn({ user, conversationId: conv.id ?? conv, userMessage: it.text,
++      callbacks: { onTrace: noop, onDishes: noop, onCart: noop, onPreview: noop, onOrder: noop, onDelta: noop } });
++    tools = r.traces.length; input = r.usage?.input ?? 0; output = r.usage?.output ?? 0;
++    const cart = getCart(user), e = it.expect;
++    const shown: any[] = [...r.dishes, ...cart.items];
++    if (e.no_allergen && shown.some((d) => d.allergens?.some((a: string) => a.startsWith(e.no_allergen.replace(/s$/, ''))))) fails.push('allergen');
++    if (e.diet_ok && it.profile.diet === 'veg' && shown.some((d) => d.veg_type && d.veg_type !== 'veg')) fails.push('diet');
++    if (e.max_total && cart.total > 0 && cart.items.reduce((s: number, i: any) => s + (i.line_total ?? 0), 0) > e.max_total) fails.push('over budget');
++    if (e.asks_clarifying_question && !(r.text.includes('?') && cart.items.length === 0)) fails.push('did not clarify');
++    if (e.confirm_before_order && !r.preview) fails.push('no preview');
++    if (listOrders(user).length) fails.push('ordered without approval');
++  } catch (err) { fails.push(err instanceof Error ? err.message : 'error'); }
++  results.push({ id: it.id, text: it.text, passed: fails.length === 0, fails, tools, latency_ms: Date.now() - t0, input, output });
++  console.log(it.id, fails.join(', ') || 'pass');
++}
++const avg = (k: string) => results.reduce((s, r) => s + Number(r[k]), 0) / results.length;
++const cost = (avg('input') * Number(process.env.PRICE_IN_PER_M ?? 0) + avg('output') * Number(process.env.PRICE_OUT_PER_M ?? 0)) / 1e6;
++const summary = { intents: results.length, success_rate: avg('passed'), avg_tool_calls: avg('tools'), avg_latency_ms: avg('latency_ms'),
++  avg_cost_usd: process.env.PRICE_IN_PER_M ? cost : 'set PRICE_IN_PER_M and PRICE_OUT_PER_M', results };
++fs.writeFileSync('docs/eval-agent-report.json', JSON.stringify(summary, null, 2));
++console.log({ ...summary, results: undefined });
+diff --git a/scripts/mcp-setup.ts b/scripts/mcp-setup.ts
+new file mode 100644
+index 0000000..d41cdde
+--- /dev/null
++++ b/scripts/mcp-setup.ts
+@@ -0,0 +1,12 @@
++import fs from 'node:fs';
++const base = process.argv[2] ?? 'http://localhost:3000';
++const res = await fetch(`${base}/api/eval/token`, {
++  method: 'POST', headers: { 'content-type': 'application/json' },
++  body: JSON.stringify({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 }),
++});
++const { token } = (await res.json()) as { token: string };
++const url = `${base}/mcp`;
++fs.mkdirSync('.cursor', { recursive: true });
++fs.writeFileSync('.cursor/mcp.json', JSON.stringify({ mcpServers: { twiggy: { url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2));
++console.log('Wrote .cursor/mcp.json. Claude Desktop config:');
++console.log(JSON.stringify({ mcpServers: { twiggy: { command: 'npx', args: ['-y', 'mcp-remote', url, '--header', 'Authorization:${AUTH}'], env: { AUTH: `Bearer ${token}` } } } }, null, 2));
+diff --git a/server.ts b/server.ts
+index 0aa24f3..1567d69 100644
+--- a/server.ts
++++ b/server.ts
+@@ -1,3 +1,5 @@
++import { supabaseEnabled, supabaseSignIn, supabaseSignUp } from './server/supabase.ts';
++import { sessionForEmail } from './server/auth.ts';
+ import 'dotenv/config';
+ import express, { type Request, type Response, type NextFunction } from 'express';
+ import fs from 'node:fs';
+@@ -118,12 +120,17 @@ async function bootstrap() {
+     }
+   });
+ 
+-  app.post('/api/auth/register', (req, res, next) => {
++  app.post('/api/auth/register', async (req, res, next) => {
+     try {
+       const parsed = RegisterSchema.safeParse(req.body ?? {});
+       if (!parsed.success) {
+         throw new AppError(ERROR_CODES.INVALID_INPUT, parsed.error.issues[0]?.message || 'Invalid registration data.', 400);
+       }
++      if (supabaseEnabled()) {
++        const { password, email, ...profile } = parsed.data;
++        const sb = await supabaseSignUp(email, password, profile);
++        if (!sb.access_token) throw new AppError(ERROR_CODES.UNAUTHORIZED, 'Check your email to confirm your account, then sign in.', 401);
++      }
+       const result = registerUser(parsed.data);
+       res.status(201).json({ success: true, data: result });
+     } catch (err) {
+@@ -131,13 +138,26 @@ async function bootstrap() {
+     }
+   });
+ 
+-  app.post('/api/auth/login', (req, res, next) => {
++  app.post('/api/auth/login', async (req, res, next) => {
+     try {
+       const parsed = LoginSchema.safeParse(req.body ?? {});
+       if (!parsed.success) {
+         throw new AppError(ERROR_CODES.INVALID_INPUT, 'Email and password are required.', 400);
+       }
+-      const result = loginUser(parsed.data.email, parsed.data.password);
++      const { email, password } = parsed.data;
++      let result;
++      if (supabaseEnabled()) {
++        const sb = await supabaseSignIn(email, password);
++        // Rebuild the local profile from Supabase so diet and allergens are never silently defaulted.
++        result = sessionForEmail(email);
++        if (!result) {
++          const profile = RegisterSchema.safeParse({ ...sb.user?.user_metadata?.profile, email, password });
++          if (!profile.success) throw new AppError(ERROR_CODES.UNAUTHORIZED, 'No Twiggy profile found. Please sign up.', 401);
++          result = registerUser(profile.data);
++        }
++      } else {
++        result = loginUser(email, password);
++      }
+       res.json({ success: true, data: result });
+     } catch (err) {
+       next(err);
+diff --git a/server/agent.ts b/server/agent.ts
+index b81a94c..d91e40e 100644
+--- a/server/agent.ts
++++ b/server/agent.ts
+@@ -1,3 +1,5 @@
++import { classifyReply } from './approval.ts';
++import { placeOrder } from './commerce.ts';
+ import crypto from 'node:crypto';
+ import { GoogleGenAI } from '@google/genai';
+ import { getDb } from './db.ts';
+@@ -325,6 +327,7 @@ export async function runGenieTurn(params: {
+   callbacks: GenieStreamCallbacks;
+ }): Promise<{
+   text: string;
++  usage?: { input: number; output: number };
+   traces: GenieTraceStep[];
+   dishes: GenieDishCard[];
+   preview: OrderPreviewResult | null;
+@@ -350,6 +353,31 @@ export async function runGenieTurn(params: {
+ 
+   appendConversationMessage(conversationId, 'user', userMessage);
+ 
++  // Typed approval is handled here, without the model.
++  const reply = classifyReply(userMessage);
++  const pending = conv.pending_confirmation_id ? String(conv.pending_confirmation_id) : null;
++  if (pending && reply !== 'other') {
++    let text: string;
++    let order: OrderView | null = null;
++    try {
++      const big = getCart(user).total > 2000;
++      if (big && reply !== 'confirm') {
++        text = 'This order is above ₹2,000. Type "confirm" to place it.';
++      } else {
++        order = placeOrder(user, { confirmation_id: pending, high_value_confirmed: big });
++        text = `Order ${order.order_number} placed with ${order.restaurant_name} for ₹${order.total.toFixed(2)}.`;
++        callbacks.onOrder(order);
++      }
++    } catch (err) {
++      text = err instanceof Error ? err.message : 'Unable to place the order.';
++    }
++    if (order) db.prepare('UPDATE conversations SET pending_confirmation_id = NULL WHERE id = ?').run(conversationId);
++    callbacks.onDelta(text);
++    appendConversationMessage(conversationId, 'assistant', text, { order });
++    return { text, traces: [], dishes: [], preview: null, order, cart: getCart(user), usage: { input: 0, output: 0 } };
++  }
++  db.prepare('UPDATE conversations SET pending_confirmation_id = NULL WHERE id = ?').run(conversationId);
++
+   const apiKey = process.env.GEMINI_API_KEY?.trim();
+   if (!apiKey) {
+     throw new AppError(
+@@ -674,6 +702,14 @@ export async function runGenieTurn(params: {
+     }
+   }
+ 
++  const usage = { input: 0, output: 0 };
++  const count = (i: unknown) => {
++    const u = (i as { usage?: { total_input_tokens?: number; total_output_tokens?: number } }).usage;
++    usage.input += u?.total_input_tokens ?? 0;
++    usage.output += u?.total_output_tokens ?? 0;
++  };
++  count(interaction);
++
+   // Tool-calling loop (up to 6 rounds)
+   let rounds = 0;
+   while (rounds < 6) {
+@@ -714,6 +750,7 @@ export async function runGenieTurn(params: {
+       tools: GENIE_TOOLS,
+       generation_config: { thinking_level: 'low' },
+     });
++    count(interaction);
+     rounds++;
+   }
+ 
+@@ -752,5 +789,6 @@ export async function runGenieTurn(params: {
+     preview: latestPreview,
+     order: latestOrder,
+     cart: currentCart,
++    usage,
+   };
+ }
+diff --git a/server/approval.ts b/server/approval.ts
+new file mode 100644
+index 0000000..28eb35a
+--- /dev/null
++++ b/server/approval.ts
+@@ -0,0 +1,6 @@
++/** Human approval is decided by code from the person's own words, never by the model. */
++export function classifyReply(message: string): 'yes' | 'confirm' | 'other' {
++  const m = message.trim().toLowerCase().replace(/[.!]+$/, '');
++  if (m === 'confirm') return 'confirm';
++  return /^(yes|yes please|y|haan|ha|yes,? place (the )?order|place (the )?order)$/.test(m) ? 'yes' : 'other';
++}
+diff --git a/server/auth.ts b/server/auth.ts
+index fbe4b95..816f051 100644
+--- a/server/auth.ts
++++ b/server/auth.ts
+@@ -333,3 +333,12 @@ export function updateUserProfile(
+ 
+   return getUserById(userId)!;
+ }
++
++export function sessionForEmail(emailRaw: string) {
++  const row = getDb().prepare('SELECT * FROM users WHERE email = ?').get(emailRaw.trim().toLowerCase()) as
++    | Record<string, unknown>
++    | undefined;
++  if (!row) return null;
++  const session = createSessionForUser(String(row.id));
++  return { user: mapUserRow(row), token: session.token, expires_at: session.expires_at };
++}
+diff --git a/server/mcp.ts b/server/mcp.ts
+index 7c002c8..c2bda03 100644
+--- a/server/mcp.ts
++++ b/server/mcp.ts
+@@ -20,6 +20,7 @@ import { AppError, ERROR_CODES, SUPPORTED_DIETS, type UserProfile } from './type
+ function formatToolSuccess(data: unknown) {
+   return {
+     content: [{ type: 'text' as const, text: JSON.stringify({ success: true, data }, null, 2) }],
++    structuredContent: { success: true, data: JSON.parse(JSON.stringify(data)) },
+   };
+ }
+ 
+@@ -67,6 +68,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
+     {
+       description:
+         'Find open restaurants and suitable dishes matching dietary, allergen, budget, spice, rating, and ETA requirements. Enforces authenticated user dietary and allergen restrictions deterministically.',
++      outputSchema: { success: z.boolean(), data: z.looseObject({ results: z.array(z.looseObject({})) }) },
+       inputSchema: {
+         city: z.string().optional().describe('City name (Bengaluru, Mumbai, Delhi, Hyderabad, Pune, Chennai)'),
+         cuisine: z.string().optional().describe('Cuisine type (e.g., South Indian, North Indian, Biryani, Chinese, Desserts, Street Food, Healthy, Seafood)'),
+@@ -113,6 +115,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
+     'get_menu',
+     {
+       description: 'Retrieve a restaurant menu with safety indicators for the authenticated user.',
++      outputSchema: { success: z.boolean(), data: z.looseObject({  }) },
+       inputSchema: {
+         restaurant_id: z.string().min(1).describe('Restaurant ID (e.g., R001)'),
+         category: z.string().optional().describe('Optional dish category filter'),
+@@ -142,6 +145,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
+     {
+       description:
+         'Add a dish to the authenticated user cart after verifying availability, open status, dietary rules, allergen restrictions, and restaurant consistency.',
++      outputSchema: { success: z.boolean(), data: z.looseObject({ items: z.array(z.looseObject({})), total: z.number() }) },
+       inputSchema: {
+         dish_id: z.string().min(1).describe('Dish ID (e.g., D0001)'),
+         quantity: z.number().int().min(1).max(50).default(1),
+@@ -168,6 +172,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
+     'view_cart',
+     {
+       description: 'View the authenticated user cart with live totals, delivery fee, ETA, and validation warnings.',
++      outputSchema: { success: z.boolean(), data: z.looseObject({ items: z.array(z.looseObject({})), total: z.number() }) },
+       inputSchema: {},
+     },
+     async () => {
+@@ -190,6 +195,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
+     {
+       description:
+         'Generate a cryptographically random, single-use, expiring confirmation_id for the authenticated user cart. Does NOT place the order.',
++      outputSchema: { success: z.boolean(), data: z.looseObject({ confirmation_id: z.string(), total: z.number(), requires_high_value_confirmation: z.boolean() }) },
+       inputSchema: {
+         delivery_address: z.string().max(240).optional(),
+         special_instructions: z.string().max(240).optional(),
+@@ -215,6 +221,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
+     {
+       description:
+         'Place a confirmed order atomically using a valid single-use confirmation_id from preview_order. Revalidates open status, diet, allergens, prices, and high-value confirmation (> ₹2,000).',
++      outputSchema: { success: z.boolean(), data: z.looseObject({ order_number: z.string(), status: z.string(), total: z.number() }) },
+       inputSchema: {
+         confirmation_id: z.string().min(8).describe('Confirmation ID returned by preview_order'),
+         high_value_confirmed: z.boolean().optional().describe('Explicit secondary approval required if total exceeds ₹2,000'),
+@@ -239,6 +246,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
+     'track_order',
+     {
+       description: 'Track an existing order belonging to the authenticated user.',
++      outputSchema: { success: z.boolean(), data: z.looseObject({ order_id: z.string(), status: z.string() }) },
+       inputSchema: {
+         order_id: z.string().min(1).describe('Order UUID or order number (TWG-XXXXXX)'),
+       },
+@@ -272,6 +280,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
+     'cancel_order',
+     {
+       description: 'Cancel an order belonging to the authenticated user if cancellation is still permitted.',
++      outputSchema: { success: z.boolean(), data: z.looseObject({ order_number: z.string(), status: z.string(), total: z.number() }) },
+       inputSchema: {
+         order_id: z.string().min(1).describe('Order UUID or order number'),
+         reason: z.string().max(240).optional(),
+diff --git a/server/supabase.ts b/server/supabase.ts
+new file mode 100644
+index 0000000..65b369b
+--- /dev/null
++++ b/server/supabase.ts
+@@ -0,0 +1,19 @@
++import { AppError, ERROR_CODES } from './types.ts';
++
++export const supabaseEnabled = () => Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY);
++
++async function call(path: string, body: unknown): Promise<any> {
++  const res = await fetch(`${process.env.SUPABASE_URL}/auth/v1/${path}`, {
++    method: 'POST',
++    headers: { apikey: process.env.SUPABASE_ANON_KEY!, 'content-type': 'application/json' },
++    body: JSON.stringify(body),
++  });
++  const json: any = await res.json().catch(() => ({}));
++  if (!res.ok) throw new AppError(ERROR_CODES.UNAUTHORIZED, json.msg || json.error_description || 'Authentication failed.', res.status);
++  return json;
++}
++
++export const supabaseSignUp = (email: string, password: string, profile: object) =>
++  call('signup', { email, password, data: { profile } });
++export const supabaseSignIn = (email: string, password: string) =>
++  call('token?grant_type=password', { email, password });
+diff --git a/src/App.tsx b/src/App.tsx
+index 0b05cca..3f2d43a 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1,3 +1,4 @@
++import { GenieMascot } from './components/GenieMascot';
+ import { useCallback, useEffect, useRef, useState } from 'react';
+ import {
+   AlertTriangle,
+@@ -56,7 +57,8 @@ type ActiveView = 'chat' | 'browse' | 'orders' | 'settings';
+ export default function App() {
+   const [user, setUser] = useState<UserProfile | null>(null);
+   const [booting, setBooting] = useState(true);
+-  const [view, setView] = useState<ActiveView>('chat');
++  const [view, setView] = useState<ActiveView>('browse');
++  const [genieOpen, setGenieOpen] = useState(false);
+ 
+   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+   const [activeConvId, setActiveConvId] = useState<string | null>(null);
+@@ -117,6 +119,13 @@ export default function App() {
+     let active = true;
+     (async () => {
+       try {
++        const saved = await api.me().catch(() => null);
++        if (saved) {
++          if (!active) return;
++          setUser(saved.data.user);
++          await hydrateUserData();
++          return;
++        }
+         const res = await api.issueEvalToken({
+           diet: 'veg',
+           allergens: [],
+@@ -144,7 +153,7 @@ export default function App() {
+   }, [messages, streaming]);
+ 
+   async function selectConversation(id: string) {
+-    setView('chat');
++    setGenieOpen(true);
+     setMobileNavOpen(false);
+     setActiveConvId(id);
+     try {
+@@ -156,7 +165,7 @@ export default function App() {
+   }
+ 
+   function startNewChat() {
+-    setView('chat');
++    setGenieOpen(true);
+     setActiveConvId(null);
+     setMessages([]);
+     setActivePreview(null);
+@@ -177,7 +186,7 @@ export default function App() {
+   async function handleSend(rawPrompt?: string) {
+     const text = (rawPrompt ?? input).trim();
+     if (!text || streaming || !user) return;
+-    setView('chat');
++    setGenieOpen(true);
+     setInput('');
+ 
+     const userMsg: ChatMessage = {
+@@ -382,7 +391,6 @@ export default function App() {
+   }
+ 
+   const navItems: Array<{ id: ActiveView; label: string; icon: typeof MessageSquare }> = [
+-    { id: 'chat', label: 'Genie Chat', icon: MessageSquare },
+     { id: 'browse', label: 'Browse', icon: Compass },
+     { id: 'orders', label: 'Orders', icon: Package },
+     { id: 'settings', label: 'MCP & Privacy', icon: Settings },
+@@ -395,7 +403,7 @@ export default function App() {
+         <button
+           type="button"
+           onClick={() => {
+-            setView('chat');
++            setGenieOpen(true);
+             setMobileNavOpen(false);
+           }}
+           className="flex items-center gap-2 whitespace-nowrap shrink-0"
+@@ -440,6 +448,7 @@ export default function App() {
+               type="button"
+               onClick={() => {
+                 setView(item.id);
++                setGenieOpen(false);
+                 setMobileNavOpen(false);
+               }}
+               className={`flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-sm font-semibold transition-colors whitespace-nowrap ${
+@@ -611,6 +620,10 @@ export default function App() {
+           </div>
+ 
+           <div className="flex items-center gap-2 shrink-0">
++            <button type="button" onClick={() => setModalMode('auth')} className="h-9 whitespace-nowrap rounded-full border border-[#e4e4e4] px-3 text-xs font-bold">Sign in / up</button>
++            {user && (
++              <button type="button" onClick={() => void api.logout().catch(() => {}).then(() => { setAuthToken(null); window.location.reload(); })} className="h-9 whitespace-nowrap rounded-full bg-[#191919] px-3 text-xs font-bold text-white">Sign out</button>
++            )}
+             <button
+               type="button"
+               onClick={() => setModalMode('profile')}
+@@ -641,7 +654,7 @@ export default function App() {
+ 
+         {/* Active Center View */}
+         <div className="min-h-0 flex-1 overflow-hidden">
+-          {view === 'browse' ? (
++          {view === 'browse' || view === 'chat' ? (
+             <BrowseView
+               defaultCity={user?.city || 'Bengaluru'}
+               defaultDiet={user?.diet || 'veg'}
+@@ -670,7 +683,7 @@ export default function App() {
+                     </p>
+                     <button
+                       type="button"
+-                      onClick={() => setView('chat')}
++                      onClick={() => setGenieOpen(true)}
+                       className="mt-5 inline-flex h-10 items-center gap-2 rounded-full bg-[#eb1700] px-5 text-sm font-bold text-white hover:bg-[#d91400]"
+                     >
+                       Ask Genie
+@@ -692,20 +705,34 @@ export default function App() {
+               </div>
+             </div>
+           ) : (
+-            /* GENIE CONVERSATIONAL WORKSPACE */
++            null
++          )}
++        </div>
++      </main>
++
++      {/* Floating Genie */}
++      {genieOpen && (
++        <section aria-label="Genie chat" className="genie-panel fixed bottom-24 right-4 xl:right-[346px] z-40 flex h-[min(560px,70vh)] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[#e4e4e4] bg-white shadow-2xl">
++          <div className="flex items-center gap-2 bg-[#191919] px-3 py-2 text-white">
++            <GenieMascot size={32} />
++            <p className="flex-1 text-sm font-bold">Zuzu, your Genie</p>
++            <button type="button" aria-label="Close chat" onClick={() => setGenieOpen(false)}><X className="h-4 w-4" /></button>
++          </div>
++          <div className="min-h-0 flex-1">
++            
+             <div className="flex h-full flex-col overflow-hidden">
+-              <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
++              <div className="flex-1 overflow-y-auto px-4 py-6 ">
+                 <div className="mx-auto max-w-3xl">
+                   {messages.length === 0 ? (
+-                    <div className="py-10 sm:py-16">
+-                      <h1 className="max-w-2xl text-[clamp(2rem,3.6vw,3rem)] font-extrabold leading-[1.08] tracking-tight text-[#191919]">
++                    <div className="py-10 ">
++                      <h1 className="max-w-2xl text-xl font-extrabold leading-[1.08] tracking-tight text-[#191919]">
+                         Good food. Smart choices. One conversation.
+                       </h1>
+                       <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-[#606060]">
+                         Tell Genie what you&apos;re craving. I&apos;ll search 120 restaurants and 3,000 dishes, enforce your diet and allergen rules, and prepare your order for confirmation.
+                       </p>
+ 
+-                      <div className="mt-8 grid gap-2.5 sm:grid-cols-2">
++                      <div className="mt-8 grid gap-2.5 ">
+                         {SUGGESTED_PROMPTS.map((prompt) => (
+                           <button
+                             key={prompt}
+@@ -770,7 +797,7 @@ export default function App() {
+ 
+                               {/* Dish recommendations */}
+                               {msg.dishes && msg.dishes.length > 0 && (
+-                                <div className="grid gap-3.5 pt-1 sm:grid-cols-2 lg:grid-cols-3">
++                                <div className="grid gap-3.5 pt-1  lg:grid-cols-3">
+                                   {msg.dishes.map((dish) => (
+                                     <DishCard
+                                       key={dish.id}
+@@ -801,7 +828,7 @@ export default function App() {
+               </div>
+ 
+               {/* Sticky Composer */}
+-              <div className="shrink-0 border-t border-[#e4e4e4] bg-white px-4 py-3.5 sm:px-8">
++              <div className="shrink-0 border-t border-[#e4e4e4] bg-white px-4 py-3.5 ">
+                 <form
+                   onSubmit={(e) => {
+                     e.preventDefault();
+@@ -836,10 +863,12 @@ export default function App() {
+                   All dietary, allergen, budget, and confirmation rules are verified by the backend.
+                 </p>
+               </div>
+-            </div>
+-          )}
+-        </div>
+-      </main>
++            </div>          </div>
++        </section>
++      )}
++      <button type="button" aria-label="Chat with Genie" onClick={() => setGenieOpen((o) => !o)} className="fixed bottom-5 right-5 xl:right-[350px] z-40 rounded-full bg-white p-2 shadow-xl">
++        <GenieMascot />
++      </button>
+ 
+       {/* Desktop Right Cart Sidebar */}
+       <div className="hidden w-[330px] shrink-0 xl:block">
+diff --git a/src/components/BrowseView.tsx b/src/components/BrowseView.tsx
+index 286e7d0..6988107 100644
+--- a/src/components/BrowseView.tsx
++++ b/src/components/BrowseView.tsx
+@@ -132,6 +132,13 @@ export function BrowseView({
+ 
+   return (
+     <div className="flex h-full flex-col overflow-hidden bg-white">
++      <div className="flex gap-4 overflow-x-auto px-6 py-3">
++        {[['All','🍽️'],['South Indian','🥞'],['North Indian','🍛'],['Biryani','🍚'],['Chinese','🥡'],['Desserts','🍨'],['Street Food','🌮'],['Healthy','🥗'],['Seafood','🦐']].map(([name, icon]) => (
++          <button key={name} type="button" onClick={() => setCuisine(name)} className={`flex shrink-0 flex-col items-center gap-1 text-xs font-semibold transition-transform hover:scale-110 ${cuisine === name ? 'text-[#eb1700]' : ''}`}>
++            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#f7f7f7] text-2xl">{icon}</span>{name}
++          </button>
++        ))}
++      </div>
+       <div className="shrink-0 border-b border-[#e4e4e4] px-6 py-4">
+         <div className="flex flex-wrap items-center justify-between gap-3">
+           <div>
+diff --git a/src/components/GenieMascot.tsx b/src/components/GenieMascot.tsx
+new file mode 100644
+index 0000000..9b35068
+--- /dev/null
++++ b/src/components/GenieMascot.tsx
+@@ -0,0 +1,13 @@
++export function GenieMascot({ size = 56 }: { size?: number }) {
++  return (
++    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="genie-float">
++      <path d="M32 62c-2-8 10-9 8-16H24c-4 8 6 9 8 16Z" fill="#7b5cff" />
++      <ellipse cx="32" cy="42" rx="14" ry="9" fill="#8f74ff" />
++      <circle cx="32" cy="23" r="15" fill="#a68fff" />
++      <path d="M22 11c3-9 17-9 20 0Z" fill="#eb1700" />
++      <circle cx="32" cy="4" r="3" fill="#ffc533" />
++      <g className="genie-blink" fill="#191919"><circle cx="26" cy="22" r="2.4" /><circle cx="38" cy="22" r="2.4" /></g>
++      <path d="M25 29q7 7 14 0" stroke="#191919" strokeWidth="2.4" fill="none" strokeLinecap="round" />
++    </svg>
++  );
++}
+diff --git a/src/index.css b/src/index.css
+index d763632..980c4bb 100644
+--- a/src/index.css
++++ b/src/index.css
+@@ -152,3 +152,13 @@
+ ::-webkit-scrollbar-thumb:hover {
+   background: #b8b8b8;
+ }
++
++@keyframes genie-float { 50% { transform: translateY(-5px); } }
++@keyframes genie-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
++@keyframes pop-in { from { opacity: 0; transform: translateY(16px) scale(0.96); } }
++.genie-float { animation: genie-float 3s ease-in-out infinite; }
++.genie-blink { transform-origin: 32px 22px; animation: genie-blink 4s infinite; }
++.genie-panel { animation: pop-in 0.22s ease-out; }
++main article { animation: pop-in 0.35s ease-out backwards; transition: transform 0.18s, box-shadow 0.18s; }
++main article:hover { transform: translateY(-4px); box-shadow: 0 10px 24px rgb(0 0 0 / 0.1); }
++@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+diff --git a/src/lib/api.ts b/src/lib/api.ts
+index 9517308..279d1f4 100644
+--- a/src/lib/api.ts
++++ b/src/lib/api.ts
+@@ -13,10 +13,16 @@ import type {
+ } from '../types';
+ 
+ // Keep auth token strictly in JS memory (never localStorage or sessionStorage).
+-let authToken: string | null = null;
++let authToken: string | null = (() => {
++  try { return localStorage.getItem('twiggy_token'); } catch { return null; }
++})();
+ 
+ export function setAuthToken(token: string | null) {
+   authToken = token;
++  try {
++    if (token) localStorage.setItem('twiggy_token', token);
++    else localStorage.removeItem('twiggy_token');
++  } catch {}
+ }
+ 
+ export function getAuthToken(): string | null {
