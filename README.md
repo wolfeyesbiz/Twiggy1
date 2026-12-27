@@ -8,7 +8,7 @@ Twiggy is a full-stack food-commerce demo with a conversational ordering assista
 
 ### Requirements
 
-- Node.js **22.12 or newer** (the server uses `node:sqlite`; Vite 8 also requires a recent Node release).
+- Node.js **22.13.0 or newer** (CI is pinned to Node 22.24.0) (the server uses `node:sqlite`; Vite 8 also requires a recent Node release).
 - npm.
 - A Groq API key to enable Genie. The catalog, REST API, and deterministic commerce tests can run without a Groq key.
 
