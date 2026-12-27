@@ -132,6 +132,13 @@ export function BrowseView({
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-white">
+      <div className="flex gap-4 overflow-x-auto px-6 py-3">
+        {[['All','🍽️'],['South Indian','🥞'],['North Indian','🍛'],['Biryani','🍚'],['Chinese','🥡'],['Desserts','🍨'],['Street Food','🌮'],['Healthy','🥗'],['Seafood','🦐']].map(([name, icon]) => (
+          <button key={name} type="button" onClick={() => setCuisine(name)} className={`flex shrink-0 flex-col items-center gap-1 text-xs font-semibold transition-transform hover:scale-110 ${cuisine === name ? 'text-[#eb1700]' : ''}`}>
+            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#f7f7f7] text-2xl">{icon}</span>{name}
+          </button>
+        ))}
+      </div>
       <div className="shrink-0 border-b border-[#e4e4e4] px-6 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

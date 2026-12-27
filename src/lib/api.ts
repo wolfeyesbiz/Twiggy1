@@ -13,10 +13,16 @@ import type {
 } from '../types';
 
 // Keep auth token strictly in JS memory (never localStorage or sessionStorage).
-let authToken: string | null = null;
+let authToken: string | null = (() => {
+  try { return localStorage.getItem('twiggy_token'); } catch { return null; }
+})();
 
 export function setAuthToken(token: string | null) {
   authToken = token;
+  try {
+    if (token) localStorage.setItem('twiggy_token', token);
+    else localStorage.removeItem('twiggy_token');
+  } catch {}
 }
 
 export function getAuthToken(): string | null {

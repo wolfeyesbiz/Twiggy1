@@ -1,3 +1,5 @@
+import { supabaseEnabled, supabaseSignIn, supabaseSignUp } from './server/supabase.ts';
+import { sessionForEmail } from './server/auth.ts';
 import 'dotenv/config';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import fs from 'node:fs';
@@ -118,11 +120,16 @@ async function bootstrap() {
     }
   });
 
-  app.post('/api/auth/register', (req, res, next) => {
+  app.post('/api/auth/register', async (req, res, next) => {
     try {
       const parsed = RegisterSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
         throw new AppError(ERROR_CODES.INVALID_INPUT, parsed.error.issues[0]?.message || 'Invalid registration data.', 400);
+      }
+      if (supabaseEnabled()) {
+        const { password, email, ...profile } = parsed.data;
+        const sb = await supabaseSignUp(email, password, profile);
+        if (!sb.access_token) throw new AppError(ERROR_CODES.UNAUTHORIZED, 'Check your email to confirm your account, then sign in.', 401);
       }
       const result = registerUser(parsed.data);
       res.status(201).json({ success: true, data: result });
@@ -131,13 +138,26 @@ async function bootstrap() {
     }
   });
 
-  app.post('/api/auth/login', (req, res, next) => {
+  app.post('/api/auth/login', async (req, res, next) => {
     try {
       const parsed = LoginSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
         throw new AppError(ERROR_CODES.INVALID_INPUT, 'Email and password are required.', 400);
       }
-      const result = loginUser(parsed.data.email, parsed.data.password);
+      const { email, password } = parsed.data;
+      let result;
+      if (supabaseEnabled()) {
+        const sb = await supabaseSignIn(email, password);
+        // Rebuild the local profile from Supabase so diet and allergens are never silently defaulted.
+        result = sessionForEmail(email);
+        if (!result) {
+          const profile = RegisterSchema.safeParse({ ...sb.user?.user_metadata?.profile, email, password });
+          if (!profile.success) throw new AppError(ERROR_CODES.UNAUTHORIZED, 'No Twiggy profile found. Please sign up.', 401);
+          result = registerUser(profile.data);
+        }
+      } else {
+        result = loginUser(email, password);
+      }
       res.json({ success: true, data: result });
     } catch (err) {
       next(err);

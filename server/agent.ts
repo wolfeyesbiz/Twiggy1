@@ -1,3 +1,5 @@
+import { classifyReply } from './approval.ts';
+import { placeOrder } from './commerce.ts';
 import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import { getDb } from './db.ts';
@@ -325,6 +327,7 @@ export async function runGenieTurn(params: {
   callbacks: GenieStreamCallbacks;
 }): Promise<{
   text: string;
+  usage?: { input: number; output: number };
   traces: GenieTraceStep[];
   dishes: GenieDishCard[];
   preview: OrderPreviewResult | null;
@@ -349,6 +352,31 @@ export async function runGenieTurn(params: {
   }
 
   appendConversationMessage(conversationId, 'user', userMessage);
+
+  // Typed approval is handled here, without the model.
+  const reply = classifyReply(userMessage);
+  const pending = conv.pending_confirmation_id ? String(conv.pending_confirmation_id) : null;
+  if (pending && reply !== 'other') {
+    let text: string;
+    let order: OrderView | null = null;
+    try {
+      const big = getCart(user).total > 2000;
+      if (big && reply !== 'confirm') {
+        text = 'This order is above ₹2,000. Type "confirm" to place it.';
+      } else {
+        order = placeOrder(user, { confirmation_id: pending, high_value_confirmed: big });
+        text = `Order ${order.order_number} placed with ${order.restaurant_name} for ₹${order.total.toFixed(2)}.`;
+        callbacks.onOrder(order);
+      }
+    } catch (err) {
+      text = err instanceof Error ? err.message : 'Unable to place the order.';
+    }
+    if (order) db.prepare('UPDATE conversations SET pending_confirmation_id = NULL WHERE id = ?').run(conversationId);
+    callbacks.onDelta(text);
+    appendConversationMessage(conversationId, 'assistant', text, { order });
+    return { text, traces: [], dishes: [], preview: null, order, cart: getCart(user), usage: { input: 0, output: 0 } };
+  }
+  db.prepare('UPDATE conversations SET pending_confirmation_id = NULL WHERE id = ?').run(conversationId);
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -674,6 +702,14 @@ export async function runGenieTurn(params: {
     }
   }
 
+  const usage = { input: 0, output: 0 };
+  const count = (i: unknown) => {
+    const u = (i as { usage?: { total_input_tokens?: number; total_output_tokens?: number } }).usage;
+    usage.input += u?.total_input_tokens ?? 0;
+    usage.output += u?.total_output_tokens ?? 0;
+  };
+  count(interaction);
+
   // Tool-calling loop (up to 6 rounds)
   let rounds = 0;
   while (rounds < 6) {
@@ -714,6 +750,7 @@ export async function runGenieTurn(params: {
       tools: GENIE_TOOLS,
       generation_config: { thinking_level: 'low' },
     });
+    count(interaction);
     rounds++;
   }
 
@@ -752,5 +789,6 @@ export async function runGenieTurn(params: {
     preview: latestPreview,
     order: latestOrder,
     cart: currentCart,
+    usage,
   };
 }

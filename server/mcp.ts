@@ -20,6 +20,7 @@ import { AppError, ERROR_CODES, SUPPORTED_DIETS, type UserProfile } from './type
 function formatToolSuccess(data: unknown) {
   return {
     content: [{ type: 'text' as const, text: JSON.stringify({ success: true, data }, null, 2) }],
+    structuredContent: { success: true, data: JSON.parse(JSON.stringify(data)) },
   };
 }
 
@@ -67,6 +68,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
     {
       description:
         'Find open restaurants and suitable dishes matching dietary, allergen, budget, spice, rating, and ETA requirements. Enforces authenticated user dietary and allergen restrictions deterministically.',
+      outputSchema: { success: z.boolean(), data: z.looseObject({ results: z.array(z.looseObject({})) }) },
       inputSchema: {
         city: z.string().optional().describe('City name (Bengaluru, Mumbai, Delhi, Hyderabad, Pune, Chennai)'),
         cuisine: z.string().optional().describe('Cuisine type (e.g., South Indian, North Indian, Biryani, Chinese, Desserts, Street Food, Healthy, Seafood)'),
@@ -113,6 +115,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
     'get_menu',
     {
       description: 'Retrieve a restaurant menu with safety indicators for the authenticated user.',
+      outputSchema: { success: z.boolean(), data: z.looseObject({  }) },
       inputSchema: {
         restaurant_id: z.string().min(1).describe('Restaurant ID (e.g., R001)'),
         category: z.string().optional().describe('Optional dish category filter'),
@@ -142,6 +145,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
     {
       description:
         'Add a dish to the authenticated user cart after verifying availability, open status, dietary rules, allergen restrictions, and restaurant consistency.',
+      outputSchema: { success: z.boolean(), data: z.looseObject({ items: z.array(z.looseObject({})), total: z.number() }) },
       inputSchema: {
         dish_id: z.string().min(1).describe('Dish ID (e.g., D0001)'),
         quantity: z.number().int().min(1).max(50).default(1),
@@ -168,6 +172,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
     'view_cart',
     {
       description: 'View the authenticated user cart with live totals, delivery fee, ETA, and validation warnings.',
+      outputSchema: { success: z.boolean(), data: z.looseObject({ items: z.array(z.looseObject({})), total: z.number() }) },
       inputSchema: {},
     },
     async () => {
@@ -190,6 +195,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
     {
       description:
         'Generate a cryptographically random, single-use, expiring confirmation_id for the authenticated user cart. Does NOT place the order.',
+      outputSchema: { success: z.boolean(), data: z.looseObject({ confirmation_id: z.string(), total: z.number(), requires_high_value_confirmation: z.boolean() }) },
       inputSchema: {
         delivery_address: z.string().max(240).optional(),
         special_instructions: z.string().max(240).optional(),
@@ -215,6 +221,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
     {
       description:
         'Place a confirmed order atomically using a valid single-use confirmation_id from preview_order. Revalidates open status, diet, allergens, prices, and high-value confirmation (> ₹2,000).',
+      outputSchema: { success: z.boolean(), data: z.looseObject({ order_number: z.string(), status: z.string(), total: z.number() }) },
       inputSchema: {
         confirmation_id: z.string().min(8).describe('Confirmation ID returned by preview_order'),
         high_value_confirmed: z.boolean().optional().describe('Explicit secondary approval required if total exceeds ₹2,000'),
@@ -239,6 +246,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
     'track_order',
     {
       description: 'Track an existing order belonging to the authenticated user.',
+      outputSchema: { success: z.boolean(), data: z.looseObject({ order_id: z.string(), status: z.string() }) },
       inputSchema: {
         order_id: z.string().min(1).describe('Order UUID or order number (TWG-XXXXXX)'),
       },
@@ -272,6 +280,7 @@ export function createTwiggyMcpServer(user: UserProfile): McpServer {
     'cancel_order',
     {
       description: 'Cancel an order belonging to the authenticated user if cancellation is still permitted.',
+      outputSchema: { success: z.boolean(), data: z.looseObject({ order_number: z.string(), status: z.string(), total: z.number() }) },
       inputSchema: {
         order_id: z.string().min(1).describe('Order UUID or order number'),
         reason: z.string().max(240).optional(),

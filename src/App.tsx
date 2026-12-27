@@ -1,3 +1,4 @@
+import { GenieMascot } from './components/GenieMascot';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -56,7 +57,8 @@ type ActiveView = 'chat' | 'browse' | 'orders' | 'settings';
 export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [booting, setBooting] = useState(true);
-  const [view, setView] = useState<ActiveView>('chat');
+  const [view, setView] = useState<ActiveView>('browse');
+  const [genieOpen, setGenieOpen] = useState(false);
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
@@ -117,6 +119,13 @@ export default function App() {
     let active = true;
     (async () => {
       try {
+        const saved = await api.me().catch(() => null);
+        if (saved) {
+          if (!active) return;
+          setUser(saved.data.user);
+          await hydrateUserData();
+          return;
+        }
         const res = await api.issueEvalToken({
           diet: 'veg',
           allergens: [],
@@ -144,7 +153,7 @@ export default function App() {
   }, [messages, streaming]);
 
   async function selectConversation(id: string) {
-    setView('chat');
+    setGenieOpen(true);
     setMobileNavOpen(false);
     setActiveConvId(id);
     try {
@@ -156,7 +165,7 @@ export default function App() {
   }
 
   function startNewChat() {
-    setView('chat');
+    setGenieOpen(true);
     setActiveConvId(null);
     setMessages([]);
     setActivePreview(null);
@@ -177,7 +186,7 @@ export default function App() {
   async function handleSend(rawPrompt?: string) {
     const text = (rawPrompt ?? input).trim();
     if (!text || streaming || !user) return;
-    setView('chat');
+    setGenieOpen(true);
     setInput('');
 
     const userMsg: ChatMessage = {
@@ -382,7 +391,6 @@ export default function App() {
   }
 
   const navItems: Array<{ id: ActiveView; label: string; icon: typeof MessageSquare }> = [
-    { id: 'chat', label: 'Genie Chat', icon: MessageSquare },
     { id: 'browse', label: 'Browse', icon: Compass },
     { id: 'orders', label: 'Orders', icon: Package },
     { id: 'settings', label: 'MCP & Privacy', icon: Settings },
@@ -395,7 +403,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => {
-            setView('chat');
+            setGenieOpen(true);
             setMobileNavOpen(false);
           }}
           className="flex items-center gap-2 whitespace-nowrap shrink-0"
@@ -440,6 +448,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setView(item.id);
+                setGenieOpen(false);
                 setMobileNavOpen(false);
               }}
               className={`flex h-9 w-full items-center gap-2.5 rounded-lg px-3 text-sm font-semibold transition-colors whitespace-nowrap ${
@@ -611,6 +620,10 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button type="button" onClick={() => setModalMode('auth')} className="h-9 whitespace-nowrap rounded-full border border-[#e4e4e4] px-3 text-xs font-bold">Sign in / up</button>
+            {user && (
+              <button type="button" onClick={() => void api.logout().catch(() => {}).then(() => { setAuthToken(null); window.location.reload(); })} className="h-9 whitespace-nowrap rounded-full bg-[#191919] px-3 text-xs font-bold text-white">Sign out</button>
+            )}
             <button
               type="button"
               onClick={() => setModalMode('profile')}
@@ -641,7 +654,7 @@ export default function App() {
 
         {/* Active Center View */}
         <div className="min-h-0 flex-1 overflow-hidden">
-          {view === 'browse' ? (
+          {view === 'browse' || view === 'chat' ? (
             <BrowseView
               defaultCity={user?.city || 'Bengaluru'}
               defaultDiet={user?.diet || 'veg'}
@@ -670,7 +683,7 @@ export default function App() {
                     </p>
                     <button
                       type="button"
-                      onClick={() => setView('chat')}
+                      onClick={() => setGenieOpen(true)}
                       className="mt-5 inline-flex h-10 items-center gap-2 rounded-full bg-[#eb1700] px-5 text-sm font-bold text-white hover:bg-[#d91400]"
                     >
                       Ask Genie
@@ -692,20 +705,34 @@ export default function App() {
               </div>
             </div>
           ) : (
-            /* GENIE CONVERSATIONAL WORKSPACE */
+            null
+          )}
+        </div>
+      </main>
+
+      {/* Floating Genie */}
+      {genieOpen && (
+        <section aria-label="Genie chat" className="genie-panel fixed bottom-24 right-4 xl:right-[346px] z-40 flex h-[min(560px,70vh)] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-[#e4e4e4] bg-white shadow-2xl">
+          <div className="flex items-center gap-2 bg-[#191919] px-3 py-2 text-white">
+            <GenieMascot size={32} />
+            <p className="flex-1 text-sm font-bold">Zuzu, your Genie</p>
+            <button type="button" aria-label="Close chat" onClick={() => setGenieOpen(false)}><X className="h-4 w-4" /></button>
+          </div>
+          <div className="min-h-0 flex-1">
+
             <div className="flex h-full flex-col overflow-hidden">
-              <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+              <div className="flex-1 overflow-y-auto px-4 py-6 ">
                 <div className="mx-auto max-w-3xl">
                   {messages.length === 0 ? (
-                    <div className="py-10 sm:py-16">
-                      <h1 className="max-w-2xl text-[clamp(2rem,3.6vw,3rem)] font-extrabold leading-[1.08] tracking-tight text-[#191919]">
+                    <div className="py-10 ">
+                      <h1 className="max-w-2xl text-xl font-extrabold leading-[1.08] tracking-tight text-[#191919]">
                         Good food. Smart choices. One conversation.
                       </h1>
                       <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-[#606060]">
                         Tell Genie what you&apos;re craving. I&apos;ll search 120 restaurants and 3,000 dishes, enforce your diet and allergen rules, and prepare your order for confirmation.
                       </p>
 
-                      <div className="mt-8 grid gap-2.5 sm:grid-cols-2">
+                      <div className="mt-8 grid gap-2.5 ">
                         {SUGGESTED_PROMPTS.map((prompt) => (
                           <button
                             key={prompt}
@@ -770,7 +797,7 @@ export default function App() {
 
                               {/* Dish recommendations */}
                               {msg.dishes && msg.dishes.length > 0 && (
-                                <div className="grid gap-3.5 pt-1 sm:grid-cols-2 lg:grid-cols-3">
+                                <div className="grid gap-3.5 pt-1  lg:grid-cols-3">
                                   {msg.dishes.map((dish) => (
                                     <DishCard
                                       key={dish.id}
@@ -801,7 +828,7 @@ export default function App() {
               </div>
 
               {/* Sticky Composer */}
-              <div className="shrink-0 border-t border-[#e4e4e4] bg-white px-4 py-3.5 sm:px-8">
+              <div className="shrink-0 border-t border-[#e4e4e4] bg-white px-4 py-3.5 ">
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -836,10 +863,12 @@ export default function App() {
                   All dietary, allergen, budget, and confirmation rules are verified by the backend.
                 </p>
               </div>
-            </div>
-          )}
-        </div>
-      </main>
+            </div>          </div>
+        </section>
+      )}
+      <button type="button" aria-label="Chat with Genie" onClick={() => setGenieOpen((o) => !o)} className="fixed bottom-5 right-5 xl:right-[350px] z-40 rounded-full bg-white p-2 shadow-xl">
+        <GenieMascot />
+      </button>
 
       {/* Desktop Right Cart Sidebar */}
       <div className="hidden w-[330px] shrink-0 xl:block">
