@@ -2,7 +2,7 @@
 
 Twiggy is a full-stack food-commerce demo with a conversational ordering assistant (Genie), a deterministic commerce backend, and an authenticated Model Context Protocol (MCP) server.
 
-> **Configured live demo URL:** [https://twiggy.ai.studio](https://twiggy.ai.studio). This URL is taken from the uploaded final project's environment example. The incognito/browser availability check is still pending; verify it manually before submission.
+> **Configured live demo URL:** [https://twiggy1.ai.studio/](https://twiggy1.ai.studio/). The deployment URL is configured in the repository; the incognito/browser availability check is still pending. Verify it manually before submission.
 
 ## Quick start
 
@@ -74,7 +74,7 @@ Use the returned token as `Authorization: Bearer <TOKEN>` for protected REST rou
 | MCP server | Implemented | Authenticated Streamable HTTP endpoint at `/mcp`; exact tool names are listed below. |
 | Order tracking | Demo simulator | Server simulates order lifecycle transitions and streams events; it is not connected to a real delivery fleet. |
 | Per-record menu images | Assets committed | 3,000 dish SVGs and 120 restaurant SVGs plus an ID manifest. Dish cards fall back to their local SVG if the primary image fails. These are illustrated thumbnails, not food photographs. |
-| Public deployment | Configured; incognito check pending | Configured URL: [https://twiggy.ai.studio](https://twiggy.ai.studio). Confirm that it loads without authentication in a private/incognito window before submission. |
+| Public deployment | Configured; incognito check pending | Configured URL: [https://twiggy1.ai.studio/](https://twiggy1.ai.studio/). Confirm that it loads without authentication in a private/incognito window before submission. |
 
 ## REST API routes
 
