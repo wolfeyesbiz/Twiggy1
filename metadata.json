@@ -1,0 +1,6 @@
+{
+  "name": "Twiggy — AI Food Commerce & Genie",
+  "description": "AI-powered food delivery platform with Genie conversational assistant, authenticated Streamable HTTP MCP server, hybrid RAG discovery, and deterministic dietary and allergen guardrails across 120 restaurants and 3,000 dishes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

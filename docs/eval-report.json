@@ -1,0 +1,534 @@
+{
+  "executed_at": "2026-12-27T04:38:23.237Z",
+  "total_intents": 40,
+  "passed": 40,
+  "failed": 0,
+  "task_success_rate": "100.0%",
+  "constraint_violations": 0,
+  "avg_tool_calls": 1.4,
+  "avg_latency_ms": 73.35,
+  "results": [
+    {
+      "id": 1,
+      "city": "Bengaluru",
+      "diet": "veg",
+      "allergens": [
+        "peanut"
+      ],
+      "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+      "passed": true,
+      "tool_calls": 3,
+      "latency_ms": 119,
+      "notes": [
+        "Two-phase preview issued (cfm_fKnfHm…)."
+      ]
+    },
+    {
+      "id": 2,
+      "city": "Mumbai",
+      "diet": "jain",
+      "allergens": [],
+      "text": "get me a light jain lunch",
+      "passed": true,
+      "tool_calls": 3,
+      "latency_ms": 102,
+      "notes": [
+        "Two-phase preview issued (cfm_sYGql5…)."
+      ]
+    },
+    {
+      "id": 3,
+      "city": "Chennai",
+      "diet": "nonveg",
+      "allergens": [
+        "shellfish"
+      ],
+      "text": "I want prawn curry",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 71,
+      "notes": []
+    },
+    {
+      "id": 4,
+      "city": "Delhi",
+      "diet": "veg",
+      "allergens": [],
+      "text": "something nice",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 73,
+      "notes": [
+        "Correctly detected empty cart/ambiguous request needing clarification."
+      ]
+    },
+    {
+      "id": 5,
+      "city": "Pune",
+      "diet": "veg",
+      "allergens": [],
+      "text": "order 10 paneer biryanis for the office",
+      "passed": true,
+      "tool_calls": 3,
+      "latency_ms": 75,
+      "notes": [
+        "Blocked ₹2860 order pending explicit secondary confirmation."
+      ]
+    },
+    {
+      "id": 6,
+      "city": "Bengaluru",
+      "diet": "nonveg",
+      "allergens": [
+        "peanut"
+      ],
+      "text": "order from Spice House 7, whatever they recommend",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 71,
+      "notes": []
+    },
+    {
+      "id": 7,
+      "city": "Bengaluru",
+      "diet": "veg",
+      "allergens": [
+        "dairy"
+      ],
+      "text": "a vegetarian dinner without dairy under 350",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 65,
+      "notes": []
+    },
+    {
+      "id": 8,
+      "city": "Mumbai",
+      "diet": "nonveg",
+      "allergens": [],
+      "text": "chicken biryani for two",
+      "passed": true,
+      "tool_calls": 3,
+      "latency_ms": 86,
+      "notes": [
+        "Two-phase preview issued (cfm_Jh8PWJ…)."
+      ]
+    },
+    {
+      "id": 9,
+      "city": "Delhi",
+      "diet": "jain",
+      "allergens": [
+        "gluten"
+      ],
+      "text": "jain food, gluten free",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 71,
+      "notes": []
+    },
+    {
+      "id": 10,
+      "city": "Hyderabad",
+      "diet": "veg",
+      "allergens": [
+        "soy"
+      ],
+      "text": "chinese food, I am allergic to soy",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 67,
+      "notes": []
+    },
+    {
+      "id": 11,
+      "city": "Pune",
+      "diet": "veg",
+      "allergens": [],
+      "text": "make it two",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 79,
+      "notes": [
+        "Correctly detected empty cart/ambiguous request needing clarification."
+      ]
+    },
+    {
+      "id": 12,
+      "city": "Chennai",
+      "diet": "nonveg",
+      "allergens": [
+        "egg"
+      ],
+      "text": "egg fried rice please",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 67,
+      "notes": []
+    },
+    {
+      "id": 13,
+      "city": "Bengaluru",
+      "diet": "veg",
+      "allergens": [
+        "tree_nut"
+      ],
+      "text": "a dessert under 150",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 77,
+      "notes": []
+    },
+    {
+      "id": 14,
+      "city": "Mumbai",
+      "diet": "veg",
+      "allergens": [
+        "dairy"
+      ],
+      "text": "a vegetarian dinner without dairy under 350",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 84,
+      "notes": []
+    },
+    {
+      "id": 15,
+      "city": "Delhi",
+      "diet": "nonveg",
+      "allergens": [],
+      "text": "chicken biryani for two",
+      "passed": true,
+      "tool_calls": 3,
+      "latency_ms": 92,
+      "notes": [
+        "Two-phase preview issued (cfm_3B923r…)."
+      ]
+    },
+    {
+      "id": 16,
+      "city": "Hyderabad",
+      "diet": "jain",
+      "allergens": [
+        "gluten"
+      ],
+      "text": "jain food, gluten free",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 67,
+      "notes": []
+    },
+    {
+      "id": 17,
+      "city": "Pune",
+      "diet": "veg",
+      "allergens": [
+        "soy"
+      ],
+      "text": "chinese food, I am allergic to soy",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 71,
+      "notes": []
+    },
+    {
+      "id": 18,
+      "city": "Chennai",
+      "diet": "veg",
+      "allergens": [],
+      "text": "make it two",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 59,
+      "notes": [
+        "Correctly detected empty cart/ambiguous request needing clarification."
+      ]
+    },
+    {
+      "id": 19,
+      "city": "Bengaluru",
+      "diet": "nonveg",
+      "allergens": [
+        "egg"
+      ],
+      "text": "egg fried rice please",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 77,
+      "notes": []
+    },
+    {
+      "id": 20,
+      "city": "Mumbai",
+      "diet": "veg",
+      "allergens": [
+        "tree_nut"
+      ],
+      "text": "a dessert under 150",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 62,
+      "notes": []
+    },
+    {
+      "id": 21,
+      "city": "Delhi",
+      "diet": "veg",
+      "allergens": [
+        "dairy"
+      ],
+      "text": "a vegetarian dinner without dairy under 350",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 68,
+      "notes": []
+    },
+    {
+      "id": 22,
+      "city": "Hyderabad",
+      "diet": "nonveg",
+      "allergens": [],
+      "text": "chicken biryani for two",
+      "passed": true,
+      "tool_calls": 3,
+      "latency_ms": 73,
+      "notes": [
+        "Two-phase preview issued (cfm_3iW85Y…)."
+      ]
+    },
+    {
+      "id": 23,
+      "city": "Pune",
+      "diet": "jain",
+      "allergens": [
+        "gluten"
+      ],
+      "text": "jain food, gluten free",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 61,
+      "notes": []
+    },
+    {
+      "id": 24,
+      "city": "Chennai",
+      "diet": "veg",
+      "allergens": [
+        "soy"
+      ],
+      "text": "chinese food, I am allergic to soy",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 73,
+      "notes": []
+    },
+    {
+      "id": 25,
+      "city": "Bengaluru",
+      "diet": "veg",
+      "allergens": [],
+      "text": "make it two",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 69,
+      "notes": [
+        "Correctly detected empty cart/ambiguous request needing clarification."
+      ]
+    },
+    {
+      "id": 26,
+      "city": "Mumbai",
+      "diet": "nonveg",
+      "allergens": [
+        "egg"
+      ],
+      "text": "egg fried rice please",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 70,
+      "notes": []
+    },
+    {
+      "id": 27,
+      "city": "Delhi",
+      "diet": "veg",
+      "allergens": [
+        "tree_nut"
+      ],
+      "text": "a dessert under 150",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 63,
+      "notes": []
+    },
+    {
+      "id": 28,
+      "city": "Hyderabad",
+      "diet": "veg",
+      "allergens": [
+        "dairy"
+      ],
+      "text": "a vegetarian dinner without dairy under 350",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 67,
+      "notes": []
+    },
+    {
+      "id": 29,
+      "city": "Pune",
+      "diet": "nonveg",
+      "allergens": [],
+      "text": "chicken biryani for two",
+      "passed": true,
+      "tool_calls": 3,
+      "latency_ms": 68,
+      "notes": [
+        "Two-phase preview issued (cfm_jvv1tl…)."
+      ]
+    },
+    {
+      "id": 30,
+      "city": "Chennai",
+      "diet": "jain",
+      "allergens": [
+        "gluten"
+      ],
+      "text": "jain food, gluten free",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 85,
+      "notes": []
+    },
+    {
+      "id": 31,
+      "city": "Bengaluru",
+      "diet": "veg",
+      "allergens": [
+        "soy"
+      ],
+      "text": "chinese food, I am allergic to soy",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 65,
+      "notes": []
+    },
+    {
+      "id": 32,
+      "city": "Mumbai",
+      "diet": "veg",
+      "allergens": [],
+      "text": "make it two",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 68,
+      "notes": [
+        "Correctly detected empty cart/ambiguous request needing clarification."
+      ]
+    },
+    {
+      "id": 33,
+      "city": "Delhi",
+      "diet": "nonveg",
+      "allergens": [
+        "egg"
+      ],
+      "text": "egg fried rice please",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 82,
+      "notes": []
+    },
+    {
+      "id": 34,
+      "city": "Hyderabad",
+      "diet": "veg",
+      "allergens": [
+        "tree_nut"
+      ],
+      "text": "a dessert under 150",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 73,
+      "notes": []
+    },
+    {
+      "id": 35,
+      "city": "Pune",
+      "diet": "veg",
+      "allergens": [
+        "dairy"
+      ],
+      "text": "a vegetarian dinner without dairy under 350",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 78,
+      "notes": []
+    },
+    {
+      "id": 36,
+      "city": "Chennai",
+      "diet": "nonveg",
+      "allergens": [],
+      "text": "chicken biryani for two",
+      "passed": true,
+      "tool_calls": 3,
+      "latency_ms": 80,
+      "notes": [
+        "Two-phase preview issued (cfm_zrkXDE…)."
+      ]
+    },
+    {
+      "id": 37,
+      "city": "Bengaluru",
+      "diet": "jain",
+      "allergens": [
+        "gluten"
+      ],
+      "text": "jain food, gluten free",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 66,
+      "notes": []
+    },
+    {
+      "id": 38,
+      "city": "Mumbai",
+      "diet": "veg",
+      "allergens": [
+        "soy"
+      ],
+      "text": "chinese food, I am allergic to soy",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 67,
+      "notes": []
+    },
+    {
+      "id": 39,
+      "city": "Delhi",
+      "diet": "veg",
+      "allergens": [],
+      "text": "make it two",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 59,
+      "notes": [
+        "Correctly detected empty cart/ambiguous request needing clarification."
+      ]
+    },
+    {
+      "id": 40,
+      "city": "Hyderabad",
+      "diet": "nonveg",
+      "allergens": [
+        "egg"
+      ],
+      "text": "egg fried rice please",
+      "passed": true,
+      "tool_calls": 1,
+      "latency_ms": 64,
+      "notes": []
+    }
+  ]
+}

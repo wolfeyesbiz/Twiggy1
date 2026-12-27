@@ -1,0 +1,154 @@
+@import "tailwindcss";
+
+/* Authentic DD Norms & DD-TTNorms webfonts from github.com/wolfeyesbiz/Twiggy */
+@font-face {
+  font-family: "DD Norms";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/assets/twiggy/fonts/DDNorms-Regular.woff2") format("woff2");
+  ascent-override: 96%;
+}
+
+@font-face {
+  font-family: "DD Norms";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/assets/twiggy/fonts/DDNorms-Medium.woff2") format("woff2");
+  ascent-override: 96%;
+}
+
+@font-face {
+  font-family: "DD Norms";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/assets/twiggy/fonts/DDNorms-Bold.woff2") format("woff2");
+  ascent-override: 96%;
+}
+
+@font-face {
+  font-family: "DD Norms";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/assets/twiggy/fonts/DDNorms-Bold.woff2") format("woff2");
+  ascent-override: 96%;
+}
+
+@font-face {
+  font-family: "DD Norms";
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url("/assets/twiggy/fonts/DDNorms-ExtraBold.woff2") format("woff2");
+  ascent-override: 96%;
+}
+
+@font-face {
+  font-family: "DD-TTNorms";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/assets/twiggy/fonts/DD-TTNorms-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "DD-TTNorms";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/assets/twiggy/fonts/DD-TTNorms-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "DD-TTNorms";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/assets/twiggy/fonts/DD-TTNorms-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "DD-TTNorms";
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url("/assets/twiggy/fonts/DD-TTNorms-ExtraBold.woff2") format("woff2");
+}
+
+:root {
+  /* Exact Twiggy / Prism design tokens from github.com/wolfeyesbiz/Twiggy/styles.css */
+  --twg-brand: #eb1700;
+  --twg-brand-hover: #d91400;
+  --twg-brand-pressed: #b71000;
+  --twg-brand-tint: #fff0ed;
+  --twg-brand-soft: #fff7f5;
+
+  --twg-bg: #ffffff;
+  --twg-bg-subdued: #f7f7f7;
+  --twg-bg-strong: #efefef;
+  --twg-border: #e4e4e4;
+  --twg-border-strong: #d4d4d4;
+
+  --twg-ink: #191919;
+  --twg-ink-subdued: #606060;
+  --twg-ink-muted: #767676;
+
+  --twg-positive: #1d8f1d;
+  --twg-positive-bg: #eef7ee;
+  --twg-warning: #8f5600;
+  --twg-warning-bg: #fff6e5;
+  --twg-danger: #b71000;
+  --twg-danger-bg: #fff0ed;
+
+  --twg-header-h: 64px;
+  --font-display: "DD Norms", "DD-TTNorms", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-body: "DD-TTNorms", "DD Norms", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: var(--twg-bg);
+    color: var(--twg-ink);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle refined scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #d9d9d9;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b8b8b8;
+}
