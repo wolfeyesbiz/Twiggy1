@@ -15,7 +15,7 @@ Twiggy is a full-stack food-commerce demo with a conversational ordering assista
 ### Install and run
 
 ```bash
-npm install
+npm install --legacy-peer-deps
 cp .env.example .env
 ```
 
