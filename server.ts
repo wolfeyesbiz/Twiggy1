@@ -1,6 +1,15 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { supabaseEnabled, supabaseSignIn, supabaseSignUp } from './server/supabase.ts';
+import { z } from 'zod';
+import {
+  resolvePublicRedirectUrl,
+  supabaseEnabled,
+  supabaseSignIn,
+  supabaseSignUp,
+  supabaseVerifyTokenHash,
+  supabaseVerifyUserToken,
+} from './server/supabase.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
@@ -35,16 +44,18 @@ import {
   updateCartItem,
 } from './server/commerce.ts';
 import {
+  DEFAULT_GROQ_MODEL,
   appendConversationMessage,
   createConversation,
   deleteConversation,
+  getActiveGroqModel,
   getConversationMessages,
   listConversations,
   runGenieTurn,
 } from './server/agent.ts';
 import { handleMcpRequest } from './server/mcp.ts';
 import { retrieveSemanticDishBoosts } from './server/rag.ts';
-import { createRateLimiter, logEvent } from './server/security.ts';
+import { createRateLimiter, getActiveEncryptionKey, logEvent } from './server/security.ts';
 import {
   AddCartItemSchema,
   AppError,
@@ -64,6 +75,8 @@ const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
 
 async function bootstrap() {
+  // Fail fast in production if ENCRYPTION_KEY is missing; initialize persisted dev key otherwise.
+  getActiveEncryptionKey();
   const db = getDb();
   const seedInfo = seedDatasetIfEmpty(db);
   logEvent('info', 'database_ready', seedInfo);
@@ -84,6 +97,7 @@ async function bootstrap() {
         status: 'ok',
         groq_configured: Boolean(process.env.GROQ_API_KEY?.trim()),
         ai_provider: process.env.GROQ_API_KEY?.trim() ? 'groq' : 'none',
+        groq_model: process.env.GROQ_API_KEY?.trim() ? getActiveGroqModel() : DEFAULT_GROQ_MODEL,
         mcp_endpoint: '/mcp',
         ...meta,
       },
@@ -133,8 +147,19 @@ async function bootstrap() {
       }
       if (supabaseEnabled()) {
         const { password, email, ...profile } = parsed.data;
+        const redirectTo = resolvePublicRedirectUrl({
+          origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+          proto:
+            typeof req.headers['x-forwarded-proto'] === 'string'
+              ? req.headers['x-forwarded-proto']
+              : req.protocol,
+          host:
+            typeof req.headers['x-forwarded-host'] === 'string'
+              ? req.headers['x-forwarded-host']
+              : req.get('host'),
+        });
         try {
-          const sb = await supabaseSignUp(email, password, profile);
+          const sb = await supabaseSignUp(email, password, profile, redirectTo);
           if (!sb.access_token) {
             throw new AppError(
               ERROR_CODES.UNAUTHORIZED,
@@ -164,6 +189,67 @@ async function bootstrap() {
       }
       const result = registerUser(parsed.data);
       res.status(201).json({ success: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/auth/supabase-confirm', async (req, res, next) => {
+    try {
+      if (!supabaseEnabled()) {
+        throw new AppError(
+          ERROR_CODES.UNAUTHORIZED,
+          'Supabase email confirmation is not enabled on this server.',
+          400,
+        );
+      }
+      const ConfirmSchema = z
+        .object({
+          access_token: z.string().min(10).max(4096).optional(),
+          token_hash: z.string().min(8).max(512).optional(),
+          type: z.enum(['signup', 'email', 'invite', 'magiclink', 'recovery']).optional(),
+        })
+        .refine((v) => Boolean(v.access_token || v.token_hash), {
+          message: 'Missing confirmation token.',
+        });
+      const parsed = ConfirmSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw new AppError(
+          ERROR_CODES.INVALID_INPUT,
+          parsed.error.issues[0]?.message || 'Invalid confirmation payload.',
+          400,
+        );
+      }
+
+      const sbUser = parsed.data.access_token
+        ? await supabaseVerifyUserToken(parsed.data.access_token)
+        : await supabaseVerifyTokenHash(parsed.data.token_hash!, parsed.data.type ?? 'signup');
+
+      const email = String(sbUser.email || '').trim().toLowerCase();
+      if (!email) {
+        throw new AppError(ERROR_CODES.UNAUTHORIZED, 'Confirmed account email is missing.', 401);
+      }
+
+      let result = sessionForEmail(email);
+      if (!result) {
+        const metaProfile = (sbUser.user_metadata?.profile ?? {}) as Record<string, unknown>;
+        const randomPassword = crypto.randomBytes(24).toString('base64url');
+        const profileParsed = RegisterSchema.safeParse({
+          ...metaProfile,
+          email,
+          password: randomPassword,
+        });
+        if (!profileParsed.success) {
+          throw new AppError(
+            ERROR_CODES.INVALID_INPUT,
+            'Confirmed account profile could not be initialized. Please create your profile.',
+            400,
+          );
+        }
+        result = registerUser(profileParsed.data);
+      }
+
+      res.json({ success: true, data: result });
     } catch (err) {
       next(err);
     }

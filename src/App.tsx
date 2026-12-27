@@ -214,6 +214,58 @@ export default function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, streaming]);
 
+  // Complete Supabase email confirmation links (/auth/callback, #access_token=..., or ?token_hash=...)
+  useEffect(() => {
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const queryParams = new URLSearchParams(window.location.search);
+    const accessToken = hashParams.get('access_token');
+    const tokenHash = queryParams.get('token_hash');
+    const type = hashParams.get('type') || queryParams.get('type') || 'signup';
+    const errDesc = hashParams.get('error_description') || queryParams.get('error_description');
+    const isCallbackPath = window.location.pathname === '/auth/callback';
+
+    if (!accessToken && !tokenHash && !errDesc && !isCallbackPath) return;
+
+    // Immediately strip sensitive confirmation tokens from the URL bar and history.
+    window.history.replaceState({}, '', '/');
+
+    if (errDesc) {
+      setAuthTab('login');
+      setAuthSubtitle(errDesc.replace(/\+/g, ' '));
+      setModalMode('auth');
+      showToast('error', errDesc.replace(/\+/g, ' '));
+      return;
+    }
+
+    if (!accessToken && !tokenHash) return;
+
+    let cancelled = false;
+    api
+      .confirmSupabaseAuth(
+        accessToken ? { access_token: accessToken, type } : { token_hash: tokenHash!, type },
+      )
+      .then((res) => {
+        if (cancelled) return;
+        setAuthToken(res.data.token);
+        setUser(res.data.user);
+        setEnteredApp(true);
+        void hydrateUserData();
+        showToast('success', `Email confirmed! Welcome to Twiggy, ${res.data.user.full_name}.`);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : 'Unable to confirm email link.';
+        setAuthTab('login');
+        setAuthSubtitle(msg);
+        setModalMode('auth');
+        showToast('error', msg);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrateUserData, showToast]);
+
   async function selectConversation(id: string) {
     setGenieOpen(true);
     setMobileNavOpen(false);

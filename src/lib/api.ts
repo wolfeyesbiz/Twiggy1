@@ -63,7 +63,9 @@ export const api = {
       success: true;
       data: {
         status: string;
-        gemini_configured: boolean;
+        groq_configured: boolean;
+        ai_provider: string;
+        groq_model: string;
         mcp_endpoint: string;
         cities: string[];
         cuisines: string[];
@@ -96,6 +98,12 @@ export const api = {
     request<{ success: true; data: { user: UserProfile; token: string } }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+    }),
+
+  confirmSupabaseAuth: (payload: { access_token?: string; token_hash?: string; type?: string }) =>
+    request<{ success: true; data: { user: UserProfile; token: string } }>('/api/auth/supabase-confirm', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   logout: () => request<{ success: true }>('/api/auth/logout', { method: 'POST' }),

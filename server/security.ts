@@ -1,20 +1,52 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Request, Response, NextFunction } from 'express';
 import { AppError, ERROR_CODES } from './types.ts';
 
 const KEY_VERSION = process.env.ENCRYPTION_KEY_VERSION || 'v1';
+const DEV_KEY_FILE = path.resolve(process.cwd(), 'data', '.encryption-key');
 
-// Derive a stable 32-byte AES-256 key from ENCRYPTION_KEY env var or a process-local random key.
-// Never hardcoded, never persisted alongside ciphertext.
-const RUNTIME_FALLBACK_KEY = crypto.randomBytes(32);
+let cachedDevKey: Buffer | null = null;
 
-function getActiveEncryptionKey(): Buffer {
-  const raw = process.env.ENCRYPTION_KEY?.trim();
-  if (!raw) return RUNTIME_FALLBACK_KEY;
-  if (/^[0-9a-fA-F]{64}$/.test(raw)) {
-    return Buffer.from(raw, 'hex');
+function loadOrCreateDevKey(): Buffer {
+  if (cachedDevKey) return cachedDevKey;
+  fs.mkdirSync(path.dirname(DEV_KEY_FILE), { recursive: true });
+  try {
+    const existing = fs.readFileSync(DEV_KEY_FILE, 'utf8').trim();
+    if (/^[0-9a-fA-F]{64}$/.test(existing)) {
+      cachedDevKey = Buffer.from(existing, 'hex');
+      return cachedDevKey;
+    }
+  } catch {
+    // Key file does not exist yet; create it below.
   }
-  return crypto.createHash('sha256').update(raw).digest();
+  const generated = crypto.randomBytes(32);
+  fs.writeFileSync(DEV_KEY_FILE, generated.toString('hex'), { mode: 0o600 });
+  cachedDevKey = generated;
+  return cachedDevKey;
+}
+
+export function getActiveEncryptionKey(): Buffer {
+  const raw = process.env.ENCRYPTION_KEY?.trim();
+  if (raw) {
+    if (/^[0-9a-fA-F]{64}$/.test(raw)) {
+      return Buffer.from(raw, 'hex');
+    }
+    return crypto.createHash('sha256').update(raw).digest();
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new AppError(
+      ERROR_CODES.INTERNAL_SERVER_ERROR,
+      'ENCRYPTION_KEY environment variable must be set in production.',
+      500,
+    );
+  }
+  return loadOrCreateDevKey();
+}
+
+export function resetCachedDevKeyForTests(): void {
+  cachedDevKey = null;
 }
 
 export function encryptSensitiveText(plaintext: string): string {

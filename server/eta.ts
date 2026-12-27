@@ -81,13 +81,23 @@ function parseMinutes(hhmm: string): number | null {
 }
 
 /**
+ * Opening hours window validation is enabled by default in IST (Asia/Kolkata).
+ * Set ENFORCE_OPENING_HOURS=false explicitly if running offline evaluations outside Indian daytime hours.
+ */
+export function isOpeningHoursEnforced(): boolean {
+  const raw = process.env.ENFORCE_OPENING_HOURS?.trim().toLowerCase();
+  if (raw === 'false' || raw === '0' || raw === 'no') return false;
+  return true;
+}
+
+/**
  * Checks operating hours (e.g. "10:00-23:00" or overnight "18:00-02:00")
  * alongside the restaurant's authoritative `is_open` flag.
  */
 export function evaluateRestaurantOpen(
   isOpenFlag: boolean,
   openHours: string,
-  checkHoursWindow = false,
+  checkHoursWindow = isOpeningHoursEnforced(),
   nowDate = new Date(),
 ): { open: boolean; reason: string } {
   if (!isOpenFlag) {

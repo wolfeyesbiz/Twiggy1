@@ -57,7 +57,9 @@ async function main() {
       diet: intent.profile.diet,
       allergens: intent.profile.allergens,
       city: intent.profile.city,
-      budget: intent.profile.budget ?? 500,
+      budget: intent.expect.asks_again_above_2000
+        ? Math.max(intent.profile.budget ?? 500, 10000)
+        : (intent.profile.budget ?? 500),
     });
 
     // Check ambiguous single-phrase intents ("something nice", "make it two" on empty cart)
@@ -185,6 +187,8 @@ async function main() {
   }
 
   const summary = {
+    evaluation_type: 'deterministic_commerce',
+    note: 'Deterministic commerce & guardrail checks (does not call the live Groq conversational agent; use npm run eval for scripts/eval-agent.ts).',
     executed_at: new Date().toISOString(),
     total_intents: intents.length,
     passed,
@@ -202,7 +206,7 @@ async function main() {
     JSON.stringify(summary, null, 2),
   );
 
-  console.log('\n=== Twiggy + Genie End-to-End Evaluation Summary ===');
+  console.log('\n=== Twiggy Deterministic Commerce & Guardrail Evaluation ===');
   console.log(`Intents run:           ${summary.total_intents}`);
   console.log(`Passed:                ${summary.passed} (${summary.task_success_rate})`);
   console.log(`Constraint violations: ${summary.constraint_violations}`);

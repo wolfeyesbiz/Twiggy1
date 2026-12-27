@@ -234,7 +234,7 @@ Strict Rules:
 6. If a request is ambiguous (like "something nice" or "make it two" when the cart is empty), ask ONE concise clarifying question instead of guessing or placing an order.
 7. Always call preview_order before asking for order approval. Never place an order yourself — Twiggy renders an explicit user-approval button directly from the preview confirmation ID so the backend confirms human approval.
 8. If an order total exceeds ₹2,000, clearly warn the user that additional explicit confirmation is required.
-9. If a tool returns an error (such as ALLERGEN_VIOLATION, DIET_VIOLATION, or RESTAURANT_CLOSED), explain the actual error clearly and offer safe alternatives.`;
+9. If a tool returns an error (such as ALLERGEN_VIOLATION, DIET_VIOLATION, BUDGET_EXCEEDED, or RESTAURANT_CLOSED), explain the actual error clearly and offer safe alternatives (for BUDGET_EXCEEDED, mention they can remove items or raise their default budget in Profile).`;
 }
 
 export function listConversations(user: UserProfile) {
@@ -317,6 +317,38 @@ export function appendConversationMessage(
   ).run(id, conversationId, role, encryptSensitiveText(content), JSON.stringify(metadata), now);
   db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(now, conversationId);
   return { id, role, content, metadata, created_at: now };
+}
+
+// Best-suited Groq models for multi-step tool calling & constraint-safe food ordering.
+// openai/gpt-oss-120b leads for reasoning + tool orchestration; llama-3.3-70b-versatile is the fast primary fallback.
+export const PREFERRED_GROQ_MODELS = [
+  'openai/gpt-oss-120b',
+  'llama-3.3-70b-versatile',
+  'openai/gpt-oss-20b',
+  'qwen/qwen3-32b',
+  'llama-3.1-8b-instant',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'meta-llama/llama-4-maverick-17b-128e-instruct',
+] as const;
+
+export const DEFAULT_GROQ_MODEL = PREFERRED_GROQ_MODELS[0];
+
+function resolveConfiguredGroqModel(): { model: string; isCustom: boolean; invalid: boolean } {
+  const raw = process.env.GROQ_MODEL?.trim() || '';
+  if (!raw) return { model: DEFAULT_GROQ_MODEL, isCustom: false, invalid: false };
+  const valid =
+    /^[a-z0-9][a-z0-9._/-]{2,79}$/i.test(raw) &&
+    !raw.startsWith('gsk_') &&
+    !raw.startsWith('AQ.');
+  return valid
+    ? { model: raw, isCustom: true, invalid: false }
+    : { model: DEFAULT_GROQ_MODEL, isCustom: false, invalid: true };
+}
+
+export function getActiveGroqModel(): string {
+  const last = (globalThis as { __twgLastGroqModel?: string }).__twgLastGroqModel;
+  if (last) return last;
+  return resolveConfiguredGroqModel().model;
 }
 
 export async function runGenieTurn(params: {
@@ -705,24 +737,12 @@ export async function runGenieTurn(params: {
     };
   };
 
-  // Discover available Groq chat models dynamically (cached 10 minutes) so any active Groq model works automatically.
-  const PREFERRED_GROQ_MODELS = [
-    'llama-3.3-70b-versatile',
-    'openai/gpt-oss-120b',
-    'openai/gpt-oss-20b',
-    'llama-3.1-8b-instant',
-    'qwen/qwen3-32b',
-    'meta-llama/llama-4-scout-17b-16e-instruct',
-    'meta-llama/llama-4-maverick-17b-128e-instruct',
-  ];
-  const rawGroqModel = process.env.GROQ_MODEL?.trim() || '';
-  const validGroqModel =
-    /^[a-z0-9][a-z0-9._/-]{2,79}$/i.test(rawGroqModel) &&
-    !rawGroqModel.startsWith('gsk_') &&
-    !rawGroqModel.startsWith('AQ.');
-  if (rawGroqModel && !validGroqModel) {
-    logEvent('warn', 'invalid_groq_model_env_fallback', { fallback: PREFERRED_GROQ_MODELS[0] });
+  // Discover available Groq chat models dynamically (cached 10 minutes), ranked by tool-calling suitability.
+  const cfg = resolveConfiguredGroqModel();
+  if (cfg.invalid) {
+    logEvent('warn', 'invalid_groq_model_env_fallback', { fallback: DEFAULT_GROQ_MODEL });
   }
+  const preferredList: string[] = [...PREFERRED_GROQ_MODELS];
 
   let discoveredModels: string[] = [];
   const cache = (globalThis as { __twgGroqModelsCache?: { at: number; models: string[] } })
@@ -756,8 +776,8 @@ export async function runGenieTurn(params: {
           });
         // Rank preferred tool-calling models first, then any other available chat model.
         discoveredModels = [
-          ...PREFERRED_GROQ_MODELS.filter((p) => chatModels.includes(p)),
-          ...chatModels.filter((c) => !PREFERRED_GROQ_MODELS.includes(c)),
+          ...preferredList.filter((p) => chatModels.includes(p)),
+          ...chatModels.filter((c) => !preferredList.includes(c)),
         ];
         if (discoveredModels.length > 0) {
           (globalThis as { __twgGroqModelsCache?: { at: number; models: string[] } })
@@ -771,9 +791,9 @@ export async function runGenieTurn(params: {
 
   const groqCandidates = Array.from(
     new Set([
-      ...(validGroqModel ? [rawGroqModel] : []),
+      ...(cfg.isCustom ? [cfg.model] : []),
       ...discoveredModels,
-      ...PREFERRED_GROQ_MODELS,
+      ...preferredList,
     ]),
   );
 
@@ -846,6 +866,7 @@ export async function runGenieTurn(params: {
           model: candidate,
           messages: groqMessages,
           ...(withTools ? { tools: groqTools, tool_choice: 'auto' } : {}),
+          ...(candidate.includes('gpt-oss') ? { reasoning_effort: 'low' } : {}),
           temperature: 0.3,
         }),
       });
@@ -873,6 +894,7 @@ export async function runGenieTurn(params: {
       if (res.ok) {
         payload = res.json;
         activeGroqModel = candidate;
+        (globalThis as { __twgLastGroqModel?: string }).__twgLastGroqModel = candidate;
         break;
       }
       lastErrMsg = res.json.error?.message || `Groq API error (${res.status}).`;

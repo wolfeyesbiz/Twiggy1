@@ -1,4 +1,6 @@
--- Twiggy + Genie — Supabase PostgreSQL + pgvector + RLS Migration
+-- Twiggy + Genie — Optional Future Supabase PostgreSQL + pgvector + RLS Migration
+-- Note: The running application uses local SQLite (data/twiggy.db) for all commerce data.
+-- This schema is provided only as a reference migration for a future PostgreSQL deployment.
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 

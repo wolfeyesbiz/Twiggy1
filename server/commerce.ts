@@ -372,12 +372,14 @@ export function searchRestaurantsAndDishes(
       userLng: user?.lng ?? null,
     });
     const sanitized = sanitizeUntrustedDescription(r.description);
-    const openEval = evaluateRestaurantOpen(r.is_open, r.open_hours, false);
+    const openEval = evaluateRestaurantOpen(r.is_open, r.open_hours);
+    if (onlyOpen && !openEval.open) continue;
 
     enriched.push({
       _score: matches[0].score,
       restaurant: {
         ...r,
+        is_open: openEval.open,
         description: sanitized.clean_text,
         safe_description: sanitized.clean_text,
         injection_flagged: sanitized.injection_flagged,
@@ -430,7 +432,7 @@ export function getRestaurantDetails(restaurantId: string, user: UserProfile | n
   }
   const rest = mapRestaurantRow(row);
   const sanitized = sanitizeUntrustedDescription(rest.description);
-  const openEval = evaluateRestaurantOpen(rest.is_open, rest.open_hours, false);
+  const openEval = evaluateRestaurantOpen(rest.is_open, rest.open_hours);
   const eta = calculateDeliveryEta({
     restaurantLat: rest.lat,
     restaurantLng: rest.lng,
@@ -441,6 +443,7 @@ export function getRestaurantDetails(restaurantId: string, user: UserProfile | n
   });
   return {
     ...rest,
+    is_open: openEval.open,
     description: sanitized.clean_text,
     safe_description: sanitized.clean_text,
     injection_flagged: sanitized.injection_flagged,
@@ -693,7 +696,8 @@ export function getCart(user: UserProfile): CartView {
       | undefined;
     if (restRow) {
       const rest = mapRestaurantRow(restRow);
-      if (!rest.is_open) warnings.push(`${rest.name} is currently closed and cannot accept orders.`);
+      const openEval = evaluateRestaurantOpen(rest.is_open, rest.open_hours);
+      if (!openEval.open) warnings.push(`${rest.name} is currently closed and cannot accept orders. ${openEval.reason}`);
       eta = calculateDeliveryEta({
         restaurantLat: rest.lat,
         restaurantLng: rest.lng,
@@ -729,7 +733,9 @@ export function getCart(user: UserProfile): CartView {
     restaurant_name: restRow ? String(restRow.name) : null,
     restaurant_city: restRow ? String(restRow.city) : null,
     restaurant_cuisine: restRow ? String(restRow.cuisine) : null,
-    restaurant_is_open: restRow ? Boolean(restRow.is_open) : null,
+    restaurant_is_open: restRow
+      ? evaluateRestaurantOpen(Boolean(restRow.is_open), String(restRow.open_hours)).open
+      : null,
     restaurant_open_hours: restRow ? String(restRow.open_hours) : null,
     status: String(freshCart.status),
     version: Number(freshCart.version),
@@ -781,7 +787,7 @@ export function addToCart(
     throw new AppError(ERROR_CODES.RESTAURANT_NOT_FOUND, 'Restaurant not found.', 404);
   }
   const rest = mapRestaurantRow(restRow);
-  const openEval = evaluateRestaurantOpen(rest.is_open, rest.open_hours, false);
+  const openEval = evaluateRestaurantOpen(rest.is_open, rest.open_hours);
   if (!openEval.open) {
     throw new AppError(
       ERROR_CODES.RESTAURANT_CLOSED,
@@ -921,9 +927,20 @@ export function previewOrder(
   const db = getDb();
   const restRow = db.prepare('SELECT * FROM restaurants WHERE id = ?').get(cart.restaurant_id) as Record<string, unknown>;
   const rest = mapRestaurantRow(restRow);
-  const openEval = evaluateRestaurantOpen(rest.is_open, rest.open_hours, false);
+  const openEval = evaluateRestaurantOpen(rest.is_open, rest.open_hours);
   if (!openEval.open) {
     throw new AppError(ERROR_CODES.RESTAURANT_CLOSED, `${rest.name} is currently closed. ${openEval.reason}`, 400);
+  }
+
+  // Enforce authenticated user budget limit deterministically on backend
+  if (cart.total_paise > user.default_budget_paise) {
+    throw new AppError(
+      ERROR_CODES.BUDGET_EXCEEDED,
+      `Order total (₹${cart.total.toFixed(2)}) exceeds your budget limit of ₹${user.default_budget.toFixed(0)}. Remove items or update your budget in Profile to continue.`,
+      400,
+      false,
+      { total: cart.total, budget: user.default_budget },
+    );
   }
 
   // Revalidate every item against diet, allergens, and availability
@@ -1068,6 +1085,17 @@ export function placeOrder(
     );
   }
 
+  // Enforce user budget limit right before commit (in case profile budget changed after preview)
+  if (cart.total_paise > user.default_budget_paise) {
+    throw new AppError(
+      ERROR_CODES.BUDGET_EXCEEDED,
+      `Order total (₹${cart.total.toFixed(2)}) exceeds your budget limit of ₹${user.default_budget.toFixed(0)}. Remove items or update your budget in Profile to continue.`,
+      400,
+      false,
+      { total: cart.total, budget: user.default_budget },
+    );
+  }
+
   // Enforce secondary explicit confirmation above ₹2,000
   if (cart.total_paise > HIGH_VALUE_THRESHOLD_PAISE && !input.high_value_confirmed) {
     throw new AppError(
@@ -1082,7 +1110,7 @@ export function placeOrder(
   // Revalidate restaurant and every dish right before commit
   const restRow = db.prepare('SELECT * FROM restaurants WHERE id = ?').get(cart.restaurant_id) as Record<string, unknown>;
   const rest = mapRestaurantRow(restRow);
-  const openEval = evaluateRestaurantOpen(rest.is_open, rest.open_hours, false);
+  const openEval = evaluateRestaurantOpen(rest.is_open, rest.open_hours);
   if (!openEval.open) {
     throw new AppError(ERROR_CODES.RESTAURANT_CLOSED, `${rest.name} is closed. ${openEval.reason}`, 400);
   }

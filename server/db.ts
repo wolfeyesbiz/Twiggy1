@@ -10,6 +10,9 @@ import {
 } from './types.ts';
 import { logEvent } from './security.ts';
 
+// Active commerce database: local SQLite (data/twiggy.db, WAL mode, foreign keys enabled).
+// Supabase (server/supabase.ts) is used only for optional user authentication;
+// supabase/migrations/001_init.sql is an optional future PostgreSQL migration reference.
 const DB_DIR = path.resolve(process.cwd(), 'data');
 const DB_PATH = path.join(DB_DIR, 'twiggy.db');
 const DATASET_DIR = path.join(DB_DIR, 'twiggy_genie_v1');
@@ -52,6 +55,7 @@ export function getDb(): DatabaseSync {
   fs.mkdirSync(DB_DIR, { recursive: true });
   const db = new DatabaseSync(DB_PATH);
   db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA busy_timeout = 5000;');
   db.exec('PRAGMA foreign_keys = ON;');
   initSchema(db);
   seedDatasetIfEmpty(db);
