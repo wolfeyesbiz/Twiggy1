@@ -20,7 +20,7 @@ The authoritative current result is the latest successful or failed run in the r
 
 ## Manual pre-submission checks still required
 
-- Open [https://twiggy.ai.studio](https://twiggy.ai.studio) in a private/incognito browser window and confirm the unauthenticated landing page loads. This manual check has not been independently verified from the repository audit.
+- Open [https://twiggy1.ai.studio](https://twiggy1.ai.studio) in a private/incognito browser window and confirm the unauthenticated landing page loads. This manual check has not been independently verified from the repository audit.
 - Create a fresh evaluator account and test sign-in.
 - Verify the configured Groq key is present in the hosting provider's secret store without exposing it in the browser or repository.
 - Exercise one MCP `tools/list` request using a fresh `POST /api/eval/token` bearer token.
