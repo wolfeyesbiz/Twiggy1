@@ -1,29 +1,57 @@
 # Twiggy + Genie — AI-Powered Food Commerce Platform
 
-Twiggy is a full-stack food delivery platform featuring **Genie**, a conversational AI ordering assistant powered exclusively by **Groq**, and an authenticated remote **Model Context Protocol (MCP)** server. Its visual system, typography (`DD Norms` / `DD-TTNorms`), and Prism color tokens (`#EB1700` brand red, `#FFFFFF` canvas, `#F7F7F7` subdued surfaces) are styled directly from the `wolfeyesbiz/Twiggy` repository.
+Twiggy is a full-stack food-commerce demo with a conversational ordering assistant (Genie), a deterministic commerce backend, and an authenticated Model Context Protocol (MCP) server.
 
-## Features
+> **Live demo:** Add the verified public deployment URL here before submission. A live URL has not yet been verified from this repository.
 
-- **Active Database (SQLite)**: Seeds all **120 restaurants** (`R001`–`R120`) across 6 cities (Bengaluru, Mumbai, Delhi, Hyderabad, Pune, Chennai) and **3,000 dishes** (`D0001`–`D3000`) verbatim into local SQLite (`data/twiggy.db`, WAL mode, foreign keys). Optional Supabase Auth (`server/supabase.ts`) handles sign-in/sign-up only (falling back to local scrypt-hashed SQLite accounts if rate-limited). `supabase/migrations/001_init.sql` is provided only as an optional future PostgreSQL reference schema.
-- **Deterministic Commerce Core**: Hard backend enforcement of diet (`veg`, `jain`, `eggetarian`, `nonveg`), normalized allergen exclusion, user budget limits (`BUDGET_EXCEEDED` on `preview_order` / `place_order`), restaurant `is_open` flag **plus** real IST opening-hours window checking (`ENFORCE_OPENING_HOURS`, default `true`), single-restaurant cart consistency, integer paise pricing, and Haversine ETA calculations.
-- **Two-Phase Order Confirmation**: Single-use, expiring, SHA-256-hashed `confirmation_id` bound to user ownership and cart version, plus an explicit secondary confirmation gate above **₹2,000**.
-- **Authenticated MCP Server (`/mcp`)**: Streamable HTTP endpoint powered by `@modelcontextprotocol/sdk` with Bearer authentication and all 8 exact tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`.
-- **Genie Conversational Assistant (Groq-Only)**: Server-side tool-calling agent powered solely by `GROQ_API_KEY`, defaulting to **`openai/gpt-oss-120b`** (tuned with low reasoning effort for fast tool orchestration) with dynamic `/openai/v1/models` discovery and automatic failover to `llama-3.3-70b-versatile` and other active Groq chat models, SSE streaming, live tool execution traces, deterministic BM25 retrieval (`server/rag.ts`), prompt-injection sanitization, and AES-256-GCM encrypted message history.
-- **Encryption at Rest**: AES-256-GCM encryption for stored addresses and chat messages. Production (`NODE_ENV=production`) requires `ENCRYPTION_KEY` at startup; development persists a generated key to `data/.encryption-key` (gitignored, mode `0600`) so data survives restarts.
-- **Live Order Lifecycle Simulator**: Automatic progression (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) streamed over SSE (`/api/orders/:id/stream`) with safe cancellation rules.
+## Quick start
 
-## Commands
+### Requirements
+
+- Node.js **22.12 or newer** (the server uses `node:sqlite`; Vite 8 also requires a recent Node release).
+- npm.
+- A Groq API key to enable Genie. The catalog, REST API, and deterministic commerce tests can run without a Groq key.
+
+### Install and run
 
 ```bash
-npm run dev            # Start Express + Vite full-stack server on port 3000
-npm test               # Run unit, security, budget, encryption, hours & live MCP integration tests
-npm run eval:commerce  # Deterministic commerce & guardrail checks -> docs/eval-report.json
-npm run eval           # Live conversational Genie agent eval (requires GROQ_API_KEY) -> docs/eval-agent-report.json
-npm run lint           # TypeScript typecheck
-npm run build          # Production Vite build
+npm install
+cp .env.example .env
 ```
 
-## Evaluation Token Endpoint
+On Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp`.
+
+Set at least `GROQ_API_KEY` in `.env` to enable Genie. In production, set `NODE_ENV=production` and provide a private `ENCRYPTION_KEY` (32-byte hex recommended). Never commit `.env` or real credentials.
+
+```bash
+npm run dev
+```
+
+The Express + Vite app listens on `http://localhost:3000` by default.
+
+### Environment variables
+
+See [`.env.example`](.env.example) for every supported variable.
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `GROQ_API_KEY` | Genie only | Server-side key for the Groq chat-completions API. |
+| `GROQ_MODEL` | No | Preferred model; defaults to `openai/gpt-oss-120b`. |
+| `ENCRYPTION_KEY` | Production | AES-256-GCM key for encrypted messages and personal data. |
+| `ENCRYPTION_KEY_VERSION` | No | Version label stored with encrypted values. |
+| `APP_URL` | Deployment-dependent | Public application origin used for auth redirects. |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Optional | Supabase Auth; local SQLite/scrypt auth is used when unavailable. |
+| `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL` | No | Reserved for an optional future PostgreSQL migration; unused by the active SQLite runtime. |
+| `MCP_SERVER_URL`, `API_BASE_URL` | No | Optional external URLs for MCP/client configuration. |
+| `DELIVERY_SPEED_KMPH`, `ORDER_SIM_INTERVAL_MS`, `ENFORCE_OPENING_HOURS` | No | Delivery simulation and restaurant-hours configuration. |
+
+Development generates and persists a local encryption key at `data/.encryption-key` when none is set. That file and the SQLite database are gitignored. Production fails fast if `ENCRYPTION_KEY` is missing.
+
+## Test login and evaluator access
+
+There is **no shared seeded demo email/password** in the repository. For a UI login, open the app, choose **Sign up**, and create an account with an email and password you control. Then use those same credentials through **Log in**.
+
+For API/MCP evaluation, the app provides `POST /api/eval/token`. It creates an isolated synthetic evaluation profile and returns a bearer token; the token expires after seven days. Example:
 
 ```bash
 curl -X POST http://localhost:3000/api/eval/token \
@@ -31,13 +59,95 @@ curl -X POST http://localhost:3000/api/eval/token \
   -d '{"diet":"veg","allergens":["peanuts"],"city":"Bengaluru","budget":500}'
 ```
 
-Returns `{ "token": "twg_..." }`. Pass `Authorization: Bearer <TOKEN>` to REST API endpoints and the `/mcp` Streamable HTTP endpoint.
+Use the returned token as `Authorization: Bearer <TOKEN>` for protected REST routes or the `/mcp` endpoint. Treat the returned token as a credential; do not publish it in screenshots, logs, or commits.
 
-## Evaluation Reports (Important Distinction)
+## Feature status
 
-- **`npm run eval:commerce` → `docs/eval-report.json`**: Runs deterministic commerce and guardrail checks across all 40 dataset scenarios (diet, allergen, closed restaurant, budget, high-value gate, prompt-injection stripping). It does **not** invoke the live Groq LLM.
-- **`npm run eval` → `docs/eval-agent-report.json`**: Sends natural-language intents directly to Genie (requires `GROQ_API_KEY`) to evaluate live conversational tool calling and constraint adherence.
+| Feature | Status | Notes |
+|---|---|---|
+| Registration and login | Implemented | Local SQLite users with scrypt password hashes; optional Supabase Auth integration. |
+| Restaurant and dish catalog | Implemented | Seeds 120 restaurants and 3,000 dishes from `data/twiggy_genie_v1/`. |
+| Search and menu | Implemented | City, cuisine, price, rating, ETA, dietary and allergen filters. |
+| Cart and checkout | Implemented | One-restaurant cart, deterministic totals, preview/confirmation/place flow. |
+| Dietary and allergen guardrails | Implemented | Enforced by server-side commerce functions, not delegated to the LLM. |
+| Genie assistant | Configuration required | Requires a valid server-side `GROQ_API_KEY`; model selection and fallback are in `server/agent.ts`. |
+| MCP server | Implemented | Authenticated Streamable HTTP endpoint at `/mcp`; exact tool names are listed below. |
+| Order tracking | Demo simulator | Server simulates order lifecycle transitions and streams events; it is not connected to a real delivery fleet. |
+| Per-record menu images | Assets committed | 3,000 dish SVGs and 120 restaurant SVGs plus an ID manifest. Dish cards fall back to their local SVG if the primary image fails. These are illustrated thumbnails, not food photographs. |
+| Public deployment | Not verified | Add and test the actual production URL in an incognito/private window before submission. |
 
-## Documentation
+## REST API routes
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full architecture, confirmation security model, prompt-injection defense, and encryption design.
+The following route paths and methods are registered in `server.ts`. Keep these paths stable for the frontend and evaluator integrations.
+
+| Method | Route |
+|---|---|
+| GET | `/api/health` |
+| GET | `/api/meta` |
+| POST | `/api/eval/token` |
+| POST | `/api/auth/register` |
+| POST | `/api/auth/supabase-confirm` |
+| POST | `/api/auth/login` |
+| POST | `/api/auth/logout` |
+| GET | `/api/auth/me` |
+| PATCH | `/api/profile` |
+| GET | `/api/preferences` |
+| GET | `/api/restaurants` |
+| GET | `/api/restaurants/:id` |
+| GET | `/api/restaurants/:id/menu` |
+| GET | `/api/cart` |
+| POST | `/api/cart/items` |
+| PATCH | `/api/cart/items/:id` |
+| DELETE | `/api/cart/items/:id` |
+| DELETE | `/api/cart` |
+| POST | `/api/orders/preview` |
+| POST | `/api/orders` |
+| GET | `/api/orders` |
+| GET | `/api/orders/:id` |
+| GET | `/api/orders/:id/events` |
+| GET | `/api/orders/:id/stream` |
+| POST | `/api/orders/:id/cancel` |
+| GET | `/api/conversations` |
+| POST | `/api/conversations` |
+| GET | `/api/conversations/:id/messages` |
+| DELETE | `/api/conversations/:id` |
+| POST | `/api/chat` |
+| ALL (MCP transport) | `/mcp` |
+
+## MCP tools — exact public names
+
+The authenticated Streamable HTTP endpoint is `/mcp`. It exposes these **eight exact tool names**:
+
+1. `search_restaurants`
+2. `get_menu`
+3. `add_to_cart`
+4. `view_cart`
+5. `preview_order`
+6. `place_order`
+7. `track_order`
+8. `cancel_order`
+
+Do not rename these MCP tools. `tests/mcp-integration.test.ts` asserts the exact tool-name set returned by `tools/list`, checks the initialization handshake, and exercises authentication and guardrails. Genie also has internal orchestration helpers in `server/agent.ts`; those are distinct from the eight externally exposed MCP tools.
+
+## Commands and test log
+
+```bash
+npm test               # Unit, security, commerce and MCP integration tests
+npm run lint           # TypeScript typecheck
+npm run build          # Production Vite build
+npm run eval:commerce  # Deterministic commerce/guardrail evaluation
+npm run eval           # Live Genie evaluation; requires GROQ_API_KEY
+npm run mcp:setup      # Generate local MCP client configuration
+```
+
+Recorded deterministic evaluation: **40/40 scenarios passed (100.0%)**, zero constraint violations. See [`docs/eval-report.json`](docs/eval-report.json). This report is the deterministic commerce evaluation and does not call the live Groq agent. The separate live agent evaluation is produced by `npm run eval` and requires a valid Groq key.
+
+GitHub Actions runs `npm test`, `npm run lint`, and `npm run build` on pushes and pull requests; see the **Actions** tab for the current run results. The exact latest test outcome must be checked there rather than inferred from the deterministic evaluation report.
+
+## AI usage disclosure
+
+Genie uses a hosted Groq model for natural-language understanding and tool selection. AI does not decide whether a transaction is allowed: authentication, dietary restrictions, allergen checks, availability, pricing, budget enforcement, confirmation expiry, and order placement are validated by deterministic server code. The complete runtime/development disclosure is in [`docs/AI_USAGE_LOG.md`](docs/AI_USAGE_LOG.md).
+
+## Architecture
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for a system diagram, SQLite data model, request flows, security boundaries, and design trade-offs.
